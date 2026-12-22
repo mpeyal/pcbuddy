@@ -483,19 +483,22 @@ final class AppState: ObservableObject {
             d.set("OpenAI", forKey: "provider")
             d.set(kept, forKey: "model")
         } else {
-            // Never chosen: the first model that works with what is already on
-            // this Mac (saved keys now; the Codex and Ollama checks refine it
-            // in pickFirstModel). Nothing is sent before the disclosure names
-            // this provider's company.
-            let first = ModelChoice.firstWorking(keySaved: { AppState.keyPresence.has($0) }, chatgpt: .unchecked,
-                                                 ollamaModels: [])
+            // Personal build: never chosen starts on Claude, through the owner's
+            // own signed-in Claude Code; Settings > Models changes it. Not picked
+            // for them, so pickFirstModel leaves it. Nothing is sent before the
+            // disclosure names Anthropic. Without it (tests of the pick): the
+            // first model that works with what is already on this Mac.
+            let startsOnClaude = d.object(forKey: Self.startsOnClaudeKey) as? Bool ?? true
+            let first = startsOnClaude
+                ? (provider: BrainLaunch.claudeName, model: ModelChoice.preselectedModel(provider: BrainLaunch.claudeName))
+                : ModelChoice.firstWorking(keySaved: { AppState.keyPresence.has($0) }, chatgpt: .unchecked, ollamaModels: [])
             provider = first.provider
             model = first.model
             // didSet does not run in init: save the pick, or the next launch
             // would see an existing install and fall back to OpenAI.
             d.set(first.provider, forKey: "provider")
             d.set(first.model, forKey: "model")
-            d.set(true, forKey: "providerPickedForMe")
+            d.set(!startsOnClaude, forKey: "providerPickedForMe")
         }
         driveConsent = d.bool(forKey: "driveConsent")
         confirmRisky = d.object(forKey: "confirmRisky") as? Bool ?? true

@@ -10,6 +10,7 @@ private func freshState(suite: String = "ai.freefall.app.first-model-tests") -> 
     AppState.keyPresence.clear()
     let store = UserDefaults(suiteName: suite)!
     store.removePersistentDomain(forName: suite)
+    store.set(false, forKey: AppState.startsOnClaudeKey)  // these test the automatic pick
     let s = AppState(store: store)
     s.keyIsSaved = { _ in false }
     s.checkCodexSignIn = { done in done() }  // no `codex` process in tests
@@ -196,4 +197,18 @@ private func freshState(suite: String = "ai.freefall.app.first-model-tests") -> 
     #expect(next.provider == s.provider && next.provider == "Demo")
     #expect(next.model == s.model)
     #expect(!next.providerPickedForMe)
+}
+
+/// Personal build: a fresh install starts on Claude, chosen as if by the user,
+/// so no later pick replaces it.
+@MainActor @Test func aFreshPersonalInstallStartsOnClaude() {
+    KeychainStore.service = "ai.freefall.first-model-tests"
+    let suite = "ai.freefall.app.first-model-claude"
+    let store = UserDefaults(suiteName: suite)!
+    store.removePersistentDomain(forName: suite)
+    let s = AppState(store: store)
+    #expect(s.provider == BrainLaunch.claudeName)
+    #expect(s.providerSpec == "claude-cli:claude-opus-5-6")
+    #expect(!s.providerPickedForMe)
+    #expect(store.string(forKey: "provider") == BrainLaunch.claudeName, "saved, so the next launch keeps it")
 }

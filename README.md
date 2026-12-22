@@ -83,11 +83,14 @@ System Settings → Privacy & Security:
 
 After turning on Screen Recording, macOS may ask to quit and reopen Buddy: say yes.
 
-### 7. Choose Claude
+### 7. Claude is already chosen
 
-On the first start, Buddy shows a short setup. On **Pick your agent**, click **Use Claude**.
-(Later: click Buddy's icon in the menu bar → **Settings** (gear) → **Models** →
-turn on **Use my Claude plan**.) Hands-free listening is already on.
+Buddy starts on Claude, using the Claude Code login from step 2: no other sign-in.
+On the first start, go through the short setup and click **Continue**. Hands-free
+listening is already on.
+
+To use another model later: click Buddy's icon in the menu bar → **Settings** (gear) →
+**Models**.
 
 ### 8. Try it
 

@@ -51,4 +51,4 @@ if [ "${BUDDY_NO_OPEN:-}" != 1 ]; then
   say "Starting Buddy"
   open "$APP"
 fi
-say "Done. Next: allow what macOS asks for, and turn on \"Use my Claude plan\" (README steps 6 and 7)."
+say "Done. Next: allow what macOS asks for (README step 6). Buddy starts on Claude."

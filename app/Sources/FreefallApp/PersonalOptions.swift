@@ -3,6 +3,10 @@ import FreefallCore
 import SwiftUI
 
 extension AppState {
+    /// A fresh install starts on Claude (personal build). Tests of the automatic
+    /// first pick turn it off in their own defaults.
+    static let startsOnClaudeKey = "personal.startsOnClaude"
+
     /// Hands-free opens the microphone in the brain, which cannot show the
     /// macOS prompt itself: the app asks, then connects so listening starts.
     func askForHandsFreeMicrophone() {
