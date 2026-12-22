@@ -17,7 +17,8 @@ cp "$BIN/FreefallApp" "$NEW/Contents/MacOS/Freefall"
 SITE="$NEW/Contents/Resources/brain/python/lib/python3.13/site-packages"
 rsync -a --delete --exclude __pycache__ "$SRC/src/freefall/" "$SITE/freefall/"
 # Presentations: python-pptx (MIT), lxml (BSD), XlsxWriter (BSD).
-for p in pptx lxml xlsxwriter; do rsync -a --delete --exclude __pycache__ "$ROOT/vendor/$p/" "$SITE/$p/"; done
+VENDOR="$ROOT/vendor"; [ -d "$VENDOR" ] || VENDOR="$SRC/personal/vendor"  # a fresh copy uses the one saved in the repo
+for p in pptx lxml xlsxwriter; do rsync -a --delete --exclude __pycache__ "$VENDOR/$p/" "$SITE/$p/"; done
 find "$SITE/lxml" -name '*.so' -exec codesign --force --sign - {} +
 "$NEW/Contents/Resources/brain/python/bin/python3" -I -m compileall -q -f --invalidation-mode unchecked-hash "$SITE/freefall"
 

@@ -1,5 +1,7 @@
 # Buddy
 
+Private: to reinstall on a new Mac, follow [RESTORE.md](RESTORE.md).
+
 Buddy is a personal build of [Freefall](https://github.com/walidboulanouar/freefall)
 (MIT License, Copyright (c) 2026 Freefall contributors; see `LICENSE`).
 It is not made or supported by the Freefall authors.
