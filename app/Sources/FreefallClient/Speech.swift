@@ -76,9 +76,23 @@ public final class SystemSpeech: SpeechEngine {
         let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !t.isEmpty else { return nil }
         let u = AVSpeechUtterance(string: t)
-        u.voice = voice
+        u.voice = voice ?? Self.best()
         u.rate = rate
         return u
+    }
+
+    /// The most natural voice installed for the user's language: a downloaded
+    /// Premium or Enhanced one. nil when there are only the small built-in
+    /// voices, then the system picks. Looked up each time, so a voice
+    /// downloaded while the app runs is used at once.
+    static func best(_ language: String = AVSpeechSynthesisVoice.currentLanguageCode(),
+                     in all: [AVSpeechSynthesisVoice] = AVSpeechSynthesisVoice.speechVoices()) -> AVSpeechSynthesisVoice? {
+        let base = language.prefix(2)
+        func rank(_ v: AVSpeechSynthesisVoice) -> Int {
+            v.quality.rawValue * 10 + (v.language == language ? 2 : 0) + (v.language == "en-US" ? 1 : 0)
+        }
+        return all.filter { $0.quality != .default && $0.language.hasPrefix(base) }
+            .sorted { $0.name < $1.name }.max { rank($0) < rank($1) }
     }
 
     public func speak(_ text: String) {

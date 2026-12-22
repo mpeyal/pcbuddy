@@ -959,6 +959,25 @@ import Testing
         #expect(b.expired(at: 20))
     }
 
+    @MainActor @Test func aLongJobShowsWhatItIsAt() {
+        let m = BuddyModel()
+        m.transcript("Make slides about tea")
+        m.setLabel("Working", detail: "Slide 1: Tea")
+        #expect(m.bubble?.text == "Slide 1: Tea" && m.bubble?.style == .progress)
+        #expect(m.bubble?.expired(at: BuddyModel.now + 60) == false)
+        m.setLabel("Working", detail: "Slide 2: Where it grows")
+        #expect(m.bubble?.text == "Slide 2: Where it grows" && m.labelText == "Slide 2")
+        m.setLabel("Idle")
+        #expect(m.bubble == nil)
+        m.setLabel("Working", detail: "Slide 3: Taste")
+        m.set(state: .done)
+        #expect(m.bubble == nil)
+        // Other labels leave the request on screen, as before.
+        m.transcript("Open Safari")
+        m.setLabel("Working")
+        #expect(m.bubble?.style == .transcript)
+    }
+
     @Test func keyboardLayoutResolvesNamedKeysToFixedCodes() {
         #expect(KeyboardLayout.shared.resolve("return") == 36)
         #expect(KeyboardLayout.shared.resolve("escape") == 53)

@@ -249,6 +249,7 @@ public final class Executor {
         defer { injected.end() }
         let selection = selectedAll
         selectedAll = nil
+        if cmd.isMutating, mode == .background || mode == .drive { Slideshow.leave() }
         // Guide never acts: refused before planning, so nothing is posted or held.
         if mode == .guide && !cmd.isGuideSafe {
             return ExecOutcome(ok: false, error: Self.guideRefusal, via: "none")
@@ -359,6 +360,129 @@ public final class Executor {
         }
     }
 
+    /// Text for something that is not a text field, one key at a time. Calculator
+    /// and other apps that read single key presses take only the first
+    /// character of a chunk ("12*7" arrived as "1"). Long text stays in chunks.
+    static func keyByKey(_ events: [OSEvent]) -> [OSEvent] {
+        let length = events.reduce(0) { $0 + ($1.kind == .unicode ? ($1.text ?? "").count : 0) }
+        guard length > 1, length <= 200 else { return events }
+        return events.flatMap { e -> [OSEvent] in
+            guard e.kind == .unicode, let text = e.text else { return [e] }
+            return text.flatMap { [OSEvent(.unicode, key: String($0), flags: e.flags, text: String($0)), OSEvent(.sleep, ms: 8)] }
+        }
+    }
+
+    // MARK: typing one can watch (personal build)
+
+    /// Text from this length on appears bit by bit, as if somebody typed it.
+    static let liveFrom = 24
+    /// Seconds for `length` characters: fast, but slow enough to see.
+    static func liveTime(_ length: Int) -> Double { min(5, Double(length) * 0.008) }
+
+    /// The same events with the text in pieces of three characters and pauses between them.
+    static func live(_ events: [OSEvent]) -> [OSEvent] {
+        let length = events.reduce(0) { $0 + ($1.kind == .unicode ? ($1.text ?? "").count : 0) }
+        guard length >= liveFrom else { return events }
+        let pause = max(1, Int(liveTime(length) * 1000 / Double(length) * 3))
+        return events.flatMap { e -> [OSEvent] in
+            guard e.kind == .unicode, let text = e.text else { return [e] }
+            let all = Array(text)
+            return stride(from: 0, to: all.count, by: 3).flatMap {
+                [OSEvent(.unicode, flags: e.flags, text: String(all[$0..<min($0 + 3, all.count)])), OSEvent(.sleep, ms: pause)]
+            }
+        }
+    }
+
+    /// Words, each with the space before it: a field may not report a space at its end.
+    static func words(_ text: String) -> [String] {
+        var out: [String] = [], word = ""
+        for ch in text {
+            if ch.isWhitespace, let last = word.last, !last.isWhitespace {
+                out.append(word)
+                word = ""
+            }
+            word.append(ch)
+        }
+        return word.isEmpty ? out : out + [word]
+    }
+
+    /// Lines of a program: an editor indents and closes brackets by itself
+    /// while they are typed, so they are pasted. The same rule as in the
+    /// brain (`is_code` in safety/gate.py).
+    static func isCode(_ text: String) -> Bool {
+        guard text.contains("\n") else { return false }
+        return text.range(of: #"(?m)^[ \t]+\S|[{};:]\s*$|^\s*(?:def|class|import|from|for|while|if|func|let|var|const|return|print|#include)\b"#,
+                          options: .regularExpression) != nil
+    }
+
+    /// Replaceable in tests. What the user had copied comes back afterwards.
+    var pasteboard = NSPasteboard.general
+
+    func paste(_ text: String, app: AXNode, pid: pid_t, planned: [OSEvent]) -> ExecOutcome {
+        let saved = (pasteboard.pasteboardItems ?? []).map { item in
+            let copy = NSPasteboardItem()
+            for type in item.types { if let data = item.data(forType: type) { copy.setData(data, forType: type) } }
+            return copy
+        }
+        pasteboard.clearContents()
+        let item = NSPasteboardItem()
+        item.setString(text, forType: .string)
+        item.setString("", forType: NSPasteboard.PasteboardType("org.nspasteboard.TransientType"))  // not for clipboard histories
+        pasteboard.writeObjects([item])
+        let mine = pasteboard.changeCount
+        defer {
+            if pasteboard.changeCount == mine {
+                pasteboard.clearContents()
+                if !saved.isEmpty { pasteboard.writeObjects(saved) }
+            }
+        }
+        let t = clock.now()
+        var keys = HeldState()
+        do {
+            try postAll(EventPlanner.plan(.press(keys: ["cmd", "v"]), mapping: nil, held: &keys), to: .process(pid))
+        } catch {
+            return ExecOutcome(ok: false, error: "\(error)", via: "none", planned: planned)
+        }
+        axTypeSleep(600_000)  // the app reads the clipboard in its own time
+        var observed = ["pid": String(pid)]
+        if let f = app.focused { observed.merge(f.summary, uniquingKeysWith: { a, _ in a }) }
+        return ExecOutcome(ok: true, via: "paste", postedAt: t, observed: observed, planned: planned)
+    }
+
+    /// Set from another thread by Stop, so that long typing ends at once.
+    final class Interruption: @unchecked Sendable {
+        private let lock = NSLock()
+        private var on = false
+        var isSet: Bool { lock.withLock { on } }
+        func set(_ value: Bool) { lock.withLock { on = value } }
+    }
+    let interruption = Interruption()
+    struct Interrupted: Error, CustomStringConvertible { var description: String { "stopped" } }
+
+    /// Brings an app to the front. Replaceable in tests.
+    var comeForward: (pid_t) -> Void = { pid in
+        guard let url = NSRunningApplication(processIdentifier: pid)?.bundleURL else { return }
+        let cfg = NSWorkspace.OpenConfiguration()
+        cfg.activates = true
+        NSWorkspace.shared.openApplication(at: url, configuration: cfg)
+    }
+
+    /// Word and others have no text cursor while another app is in front:
+    /// keys posted to them are lost without an error. So the app comes
+    /// forward first, and the text the last click was in gets the cursor.
+    func readyForKeys(_ app: AXNode, pid: pid_t) {
+        guard targetApp == nil, frontmostPID() != pid else { return }
+        comeForward(pid)
+        for _ in 0..<30 where frontmostPID() != pid { usleep(50_000) }
+        for _ in 0..<10 where app.focused?.isText != true { usleep(50_000) }
+        guard app.focused?.isText != true else { return }
+        let clicked = lastPoint.flatMap { app.elementOrDeepest(at: $0) }
+        if let text = [lastFocused, clicked].compactMap({ $0 }).first(where: { $0.isText && $0.pid == pid }) {
+            _ = text.set(kAXFocusedAttribute, kCFBooleanTrue)
+            usleep(100_000)
+        }
+    }
+
     /// `beforeKey`: checked before each key down and unicode chunk; false
     /// stops the batch (held keys are released) with `TargetLeftFront`.
     /// `keysTo`: where key and unicode events go instead of `target`
@@ -366,6 +490,7 @@ public final class Executor {
     func postAll(_ evs: [OSEvent], to target: PostTarget, keysTo: PostTarget? = nil, beforeKey: (() -> Bool)? = nil) throws {
         do {
             for e in evs {
+                if interruption.isSet { throw Interrupted() }
                 if let beforeKey, e.kind == .keyDown || e.kind == .unicode, !beforeKey() { throw TargetLeftFront() }
                 // Lock, log out and Force Quit chords reach loginwindow even when
                 // posted to one process: never, in any acting mode, however the
@@ -433,8 +558,14 @@ public final class Executor {
         switch preferAX ? cmd : .wait(ms: 0) {
         case .click(_, _, let button, let count) where button == .left && count == 1:
             if let p = cursor, let hit = app.elementOrDeepest(at: p) {
+                if let out = axSlide(app, from: p, to: p, planned: planned) { return out }
                 if let out = axClick(hit, planned: planned, cursor: p) { return out }
             }
+        case .drag:
+            // Sliders ignore drags posted to a background app: set the value instead.
+            if let down = planned.first(where: { $0.kind == .mouseDown }), let up = planned.last(where: { $0.kind == .mouseUp }),
+               let x1 = down.x, let y1 = down.y, let x2 = up.x, let y2 = up.y,
+               let out = axSlide(app, from: CGPoint(x: x1, y: y1), to: CGPoint(x: x2, y: y2), planned: planned) { return out }
         case .type(let text):
             if let out = axType(text, app: app, planned: planned) { return out }
         case .press(let keys) where Self.isSelectAll(keys, held: planHeld):
@@ -454,9 +585,15 @@ public final class Executor {
         }
 
         // Fallback: events to the process; the real pointer stays put.
+        var typed = 0
+        if case .type(let text) = cmd {
+            typed = text.count
+            readyForKeys(app, pid: pid)
+            if Self.isCode(text) { return paste(text, app: app, pid: pid, planned: planned) }
+        }
         let t = clock.now()
         do {
-            try postAll(planned, to: .process(pid))
+            try postAll(app.focused?.isText == true || typed > 200 ? Self.live(planned) : Self.keyByKey(planned), to: .process(pid))
         } catch let refused as RefusedKeys {
             return fail(refused.message)
         } catch {
@@ -465,6 +602,40 @@ public final class Executor {
         var observed: [String: String] = ["pid": String(pid)]
         if let f = app.focused { observed.merge(f.summary.mapValues { $0 }, uniquingKeysWith: { a, _ in a }) }
         return ExecOutcome(ok: true, via: planned.isEmpty ? "noop" : "pid-events", postedAt: t, observed: observed, planned: planned, cursor: cursor)
+    }
+
+    /// Where along a slider a point lies, 0...1. The knob's centre stops half a
+    /// knob before each end, and near an end means the end.
+    static func share(of p: CGPoint, in f: CGRect) -> Double {
+        let across = f.width >= f.height
+        let length = Double(across ? f.width : f.height), knob = min(16, Double(across ? f.height : f.width), length / 4)
+        let at = Double(across ? p.x - f.minX : f.maxY - p.y)
+        let share = (at - knob / 2) / max(1, length - knob)
+        return share < 0.05 ? 0 : share > 0.95 ? 1 : share
+    }
+
+    /// A slider under `from` takes the value at `to`. nil: no slider there, or it does not take values.
+    func axSlide(_ app: AXNode, from: CGPoint, to: CGPoint, planned: [OSEvent]) -> ExecOutcome? {
+        var slider: AXNode?
+        for dy in [0.0, -5, 5] where slider == nil {
+            var node = app.elementOrDeepest(at: CGPoint(x: from.x, y: from.y + dy))
+            for _ in 0..<3 {
+                guard let n = node else { break }
+                if n.role == "AXSlider" { slider = n; break }
+                node = n.parent
+            }
+        }
+        guard let s = slider, s.enabled, let f = s.frame, s.isSettable(kAXValueAttribute),
+              let low = (s.attr(kAXMinValueAttribute) as? NSNumber)?.doubleValue,
+              let high = (s.attr(kAXMaxValueAttribute) as? NSNumber)?.doubleValue, high > low else { return nil }
+        let want = low + Self.share(of: to, in: f) * (high - low)
+        let t = clock.now()
+        guard s.set(kAXValueAttribute, NSNumber(value: want)) else { return nil }
+        usleep(60_000)
+        guard let now = (s.attr(kAXValueAttribute) as? NSNumber)?.doubleValue, abs(now - want) <= (high - low) * 0.1 else { return nil }
+        var seen = s.summary
+        seen["value"] = String(now)
+        return ExecOutcome(ok: true, via: "ax-slide", postedAt: t, observed: seen, planned: planned, cursor: to)
     }
 
     /// Press a button-like element, or focus a text element.
@@ -484,6 +655,15 @@ public final class Executor {
                 let t = clock.now()
                 guard n.perform(kAXPressAction) else { return nil }
                 return ExecOutcome(ok: true, via: "ax-press", postedAt: t, observed: n.summary, planned: planned, cursor: cursor)
+            }
+            // A row of a list (the sidebar of System Settings): clicks posted
+            // to its process do nothing there, selecting the row does.
+            if n.role == "AXRow", n.isSettable(kAXSelectedAttribute), let list = n.parent?.role, ["AXOutline", "AXTable", "AXList"].contains(list) {
+                let t = clock.now()
+                guard n.set(kAXSelectedAttribute, kCFBooleanTrue) else { return nil }
+                usleep(50_000)
+                guard (n.attr(kAXSelectedAttribute) as? Bool) == true else { return nil }
+                return ExecOutcome(ok: true, via: "ax-select", postedAt: t, observed: n.summary, planned: planned, cursor: cursor)
             }
             node = n.parent
         }
@@ -628,13 +808,50 @@ public final class Executor {
     func axType(_ text: String, app: AXNode, planned: [OSEvent]) -> ExecOutcome? {
         let candidates = [app.focused, lastFocused].compactMap { $0 }.filter { $0.isText && $0.pid == app.pid }
         guard let node = candidates.first else { return nil }
-        return axType(text, field: AXTextField(node), planned: planned)
+        return axType(text, field: AXTextField(node), planned: planned, live: node.role == "AXTextArea" && !Self.isCode(text))
     }
 
-    func axType(_ text: String, field: AXTextField, planned: [OSEvent]) -> ExecOutcome? {
+    /// Word by word into a text area. Nil: this field does not take it, and nothing
+    /// was written. `whole`: words went in the wrong place, so write the whole value.
+    func axTypeLive(_ text: String, field: AXTextField, before: String, planned: [OSEvent]) -> (out: ExecOutcome?, whole: Bool) {
+        let words = Self.words(text), t = clock.now(), each = Self.liveTime(text.count) / Double(text.count)
+        var sent = ""
+        for (i, word) in words.enumerated() {
+            if interruption.isSet { return (ExecOutcome(ok: false, error: "stopped", via: "ax-insert", postedAt: t, planned: planned), false) }
+            guard field.set(kAXSelectedTextAttribute, word) else { return (nil, i > 0) }
+            sent += word
+            // The first words show whether the cursor moves on behind them.
+            if i < 3 || i == words.count - 1 {
+                guard let after = waitForAXInsert(sent, before: before, field: field, requireCountIncrease: false) else { return (nil, true) }
+                if i == words.count - 1 {
+                    var obs = field.summary()
+                    obs["value"] = after
+                    return (ExecOutcome(ok: true, via: "ax-insert", postedAt: t, observed: obs, planned: planned), false)
+                }
+            }
+            axTypeSleep(useconds_t(each * Double(word.count) * 1_000_000))
+        }
+        return (nil, false)
+    }
+
+    func axType(_ text: String, field: AXTextField, planned: [OSEvent], live: Bool = false) -> ExecOutcome? {
         guard !text.isEmpty else { return nil }
         let before = field.isSecure ? "" : (field.readValue() ?? "")
         let t = clock.now()
+        if live, !field.isSecure, text.count >= Self.liveFrom, field.isSettable(kAXSelectedTextAttribute) {
+            let (out, whole) = axTypeLive(text, field: field, before: before, planned: planned)
+            if let out { return out }
+            if whole {
+                // Never a second copy next to the first: the old text and the new one replace everything.
+                guard field.isSettable(kAXValueAttribute), field.set(kAXValueAttribute, before + text),
+                      let after = waitForAXInsert(text, before: before, field: field, requireCountIncrease: true) else {
+                    return ExecOutcome(ok: false, error: "typing_unverified", via: "ax-insert", postedAt: t, planned: planned)
+                }
+                var obs = field.summary()
+                obs["value"] = after
+                return ExecOutcome(ok: true, via: "ax-value", postedAt: t, observed: obs, planned: planned)
+            }
+        }
         // 1) Replace the selection (inserts at the caret, like typing).
         if field.isSettable(kAXSelectedTextAttribute), field.set(kAXSelectedTextAttribute, text) {
             if field.isSecure {
@@ -688,12 +905,80 @@ public final class Executor {
             var dir: ObjCBool = false
             return fm.fileExists(atPath: p, isDirectory: &dir) && dir.boolValue && !NSWorkspace.shared.isFilePackage(atPath: p)
         }
-        if let t = OpenTarget.resolve(name, home: fm.homeDirectoryForCurrentUser.path, isFolder: isFolder,
-                                      list: { (try? fm.contentsOfDirectory(atPath: $0)) ?? [] }) {
-            return t
+        let home = fm.homeDirectoryForCurrentUser.path
+        let list: (String) -> [String] = { (try? fm.contentsOfDirectory(atPath: $0)) ?? [] }
+        if let folder = OpenTarget.slideshowFolder(name) {
+            return OpenTarget.slideshow(folder, home: home, isFolder: isFolder, list: list, pictures: Executor.pictures)
         }
+        if let t = OpenTarget.resolve(name, home: home, isFolder: isFolder, list: list) { return t }
+        let file = OpenTarget.resolveFile(name, home: fm.homeDirectoryForCurrentUser.path) { dir in
+            let keys: [URLResourceKey] = [.isRegularFileKey, .contentModificationDateKey]
+            let all = (try? fm.contentsOfDirectory(at: URL(fileURLWithPath: dir), includingPropertiesForKeys: keys)) ?? []
+            return all.compactMap { u in
+                guard let v = try? u.resourceValues(forKeys: Set(keys)), v.isRegularFile == true else { return nil }
+                return (u.lastPathComponent, v.contentModificationDate ?? .distantPast)
+            }
+        }
+        if let file { return file }
         if !name.hasPrefix("/"), !name.hasPrefix("~"), let url = Apps.find(name)?.bundleURL { return .app(path: url.path) }
-        return ApplicationNames.installed(name)
+        return ApplicationNames.installed(name) ?? OpenTarget.closest(name, home: home, isFolder: isFolder, list: list)
+    }
+
+    /// The pictures in a folder and the folders in it (not in a photo library), at most 300.
+    static func pictures(in folder: String) -> [String] {
+        guard let all = FileManager.default.enumerator(at: URL(fileURLWithPath: folder), includingPropertiesForKeys: [.isRegularFileKey],
+                                                       options: [.skipsHiddenFiles, .skipsPackageDescendants]) else { return [] }
+        var found: [String] = []
+        for case let url as URL in all {
+            if all.level > 4 { all.skipDescendants() }
+            guard OpenTarget.pictures.contains(url.pathExtension.lowercased()),
+                  (try? url.resourceValues(forKeys: [.isRegularFileKey]))?.isRegularFile == true else { continue }
+            found.append(url.path)
+            if found.count == 300 { break }
+        }
+        return found.sorted { $0.localizedStandardCompare($1) == .orderedAscending }
+    }
+
+    /// Pictures open in Preview, which can edit them; the rest in the user's own app.
+    static func fileApp(_ path: String) -> URL? {
+        let ext = (path as NSString).pathExtension.lowercased()
+        if OpenTarget.pictures.contains(ext), let preview = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.apple.Preview") {
+            return preview
+        }
+        return NSWorkspace.shared.urlForApplication(toOpen: URL(fileURLWithPath: path))
+    }
+
+    private final class Found: @unchecked Sendable { var target: OpenTarget? }
+
+    /// Replaceable in tests: a test must never restart the Mac.
+    lazy var performSystem: (SystemAction) -> String? = { [unowned self] action in
+        let failed = SystemControl.run(action) { name in
+            guard case .file(let path)?? = self.resolved(name), OpenTarget.pictures.contains((path as NSString).pathExtension.lowercased()) else { return nil }
+            return path
+        }
+        // "close fire trucks": no app has that name, so it was misheard, and the model reads it.
+        if failed == "not_running", let name = action.appName {
+            guard case .app?? = self.resolved(name) else { return "unknown_app" }
+        }
+        return failed
+    }
+
+    /// Replaceable in tests.
+    public var endSlideshow: () -> Bool = { Slideshow.stop() }
+
+    /// The folder opened last: "show me the slideshow" is about that one.
+    private var lastFolder: String?
+
+    /// Looking into Downloads or the desktop waits while macOS asks the user
+    /// for permission: give up after 5 s rather than hang. nil: timed out.
+    func resolved(_ name: String) -> OpenTarget?? {
+        let found = Found(), done = DispatchSemaphore(value: 0)
+        nonisolated(unsafe) let look = resolveOpen
+        DispatchQueue.global(qos: .userInitiated).async {
+            found.target = look(name)
+            done.signal()
+        }
+        return done.wait(timeout: .now() + 5) == .timedOut ? nil : .some(found.target)
     }
 
     /// Opens the app (NSWorkspace) or the folder (in Finder). `activate`:
@@ -723,6 +1008,16 @@ public final class Executor {
                 failed = e != nil
                 done.signal()
             }
+        case .file(let path):
+            let url = URL(fileURLWithPath: path)
+            guard let app = Executor.fileApp(path) else { return "open_failed" }
+            ws.open([url], withApplicationAt: app, configuration: cfg) { _, e in
+                failed = e != nil
+                done.signal()
+            }
+        case .slideshow(let pictures):
+            DispatchQueue.main.async { MainActor.assumeIsolated { Slideshow.shared.show(pictures) } }
+            return nil
         case .folder(let path):
             // Finder, never the folder's default handler: a folder only ever shows in Finder.
             guard let finder = ws.urlForApplication(withBundleIdentifier: "com.apple.finder") else { return "open_failed" }
@@ -749,13 +1044,26 @@ public final class Executor {
     }
 
     /// `open "name"`: no input events. Dry-run resolves and reports only.
-    /// Background opens without bringing anything forward; drive brings it
-    /// forward. A session with a target app opens only that app. Drive
+    /// Background and drive bring it forward, except with a target app in Background. A session with a target app opens only that app. Drive
     /// reports only the opened app's display name for verification.
     func open(_ name: String) -> ExecOutcome {
         func fail(_ why: String) -> ExecOutcome { ExecOutcome(ok: false, error: why, via: "none") }
         // execute() refuses this first in Guide; kept here too so no path opens an app.
         if mode == .guide { return fail(Self.guideRefusal) }
+        if OpenTarget.slideshowFolder(name)?.lowercased() == "stop" {
+            return endSlideshow() ? ExecOutcome(ok: true, via: "workspace", postedAt: clock.now()) : fail("no_slideshow")
+        }
+        if let system = SystemAction.parse(name) {
+            guard let action = system else { return fail("open_not_found") }
+            if targetApp != nil { return fail("off_target_app") }
+            if mode == .dryRun { return ExecOutcome(ok: true, via: "dry-run", postedAt: clock.now(), observed: ["open": "system"]) }
+            let t = clock.now()
+            if let err = performSystem(action) { return fail(err) }
+            if case .settings = action, mode == .background, held.isEmpty {
+                lastPID = Apps.find("com.apple.systempreferences")?.processIdentifier
+            }
+            return ExecOutcome(ok: true, via: "workspace", postedAt: t, observed: ["open": "system"])
+        }
         let target: OpenTarget
         do {
             if let url = try OpenTarget.linkURL(name) {
@@ -768,8 +1076,11 @@ public final class Executor {
                 }
                 target = .link(url: url, browser: browser)
             } else {
-                guard let resolved = resolveOpen(name) else { return fail("open_not_found") }
-                target = resolved
+                var name = name
+                if OpenTarget.slideshowFolder(name) == "" { name = "slideshow " + (lastFolder ?? "Pictures") }
+                guard let looked = resolved(name) else { return fail("open_timeout") }
+                guard let found = looked else { return fail("open_not_found") }
+                target = found
             }
         } catch let error as OpenTarget.LinkError {
             return fail(error.rawValue)
@@ -783,6 +1094,13 @@ public final class Executor {
         case .app(let path):
             kind = "app"
             if !isTargetApp(path) { return fail("off_target_app") }
+        case .file:
+            kind = "file"
+            if targetApp != nil { return fail("off_target_app") }
+        case .slideshow(let pictures):
+            kind = "slideshow"
+            if targetApp != nil { return fail("off_target_app") }
+            if pictures.isEmpty { return fail("open_no_pictures") }
         case .folder:
             kind = "folder"
             if targetApp != nil { return fail("off_target_app") }
@@ -791,8 +1109,12 @@ public final class Executor {
             return ExecOutcome(ok: true, via: "dry-run", postedAt: clock.now(), observed: ["open": kind])
         }
         let t = clock.now()
-        if let err = performOpen(target, mode == .drive) { return fail(err) }
-        // Background opens without bringing the app forward, so nothing says
+        // Personal build: "open Safari" shows Safari in Background too (left
+        // behind other windows it looks as if nothing happened). Private mode
+        // (a target app) still never takes the front.
+        let forward = mode == .drive || (mode == .background && targetApp == nil)
+        if let err = performOpen(target, forward) { return fail(err) }
+        // Background posts keys to a process, not to the front app, so nothing says
         // where the next keys go: a `press cmd+l` straight after `open
         // "Safari"` came back as no_target_app, or went to the app used before.
         // The app just opened is now the one that receives pointless commands
@@ -804,9 +1126,12 @@ public final class Executor {
             case .link(let url, let browser):
                 // A following key must not go to the app used before the link.
                 lastPID = (browser ?? defaultHandler(url)).flatMap { runningPID($0.path) }
-            case .folder: break
+            case .file(let path):
+                lastPID = Self.fileApp(path).flatMap { runningPID($0.path) }
+            case .folder, .slideshow: break
             }
         }
+        if case .folder(let path) = target { lastFolder = path }
         var observed = ["open": kind]
         if mode == .drive, case .app(let path) = target, let pid = runningPID(path),
            let app = NSRunningApplication(processIdentifier: pid), app.bundleURL?.path == path {

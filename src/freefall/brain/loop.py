@@ -120,6 +120,10 @@ def moves_focus(cmd: Command) -> bool:
     return v == "press" and not set(a["keys"]) <= MODIFIER_KEYS
 
 
+# Apps whose bundle id the gate has a rule for, by the name `open` takes.
+OPENED_APPS = {"calculator": "com.apple.calculator"}
+
+
 def keeps_app(
     cmd: Command, hit: dict | None, focus: dict | None, held: frozenset[str], clicks_keep_app: bool = False
 ) -> bool:
@@ -435,6 +439,7 @@ class Brain:
         # Bundle id of the app in front when the turn began, until a planned
         # line may bring another forward (`_plan`); None = unknown.
         self._plan_app: str | None = None
+        self._opened_app: str | None = None  # opened by this run, and nothing moved the keys since
         self._hold_points: dict[int, tuple[int, int] | None] = {}  # id(hold mouse line) -> where it presses
         self._held_at: tuple[int, int] | None = None  # where the held mouse button went down
         self._focus_moved_t = 0.0  # monotonic time the last focus-moving line ran
@@ -461,6 +466,8 @@ class Brain:
         self.hints: list[str] = []
         # Hints that go to the model but stay out of run logs (the user's memory).
         self.private_hints: list[str] = []
+        # What ran and how it went, for the recipe of this kind of task (ways.py).
+        self.did: list[str] = []
         self.timings: list[ActionTiming] = []
         self.extra_images: list[Frame] = []
         self.interrupted = asyncio.Event()
@@ -958,7 +965,13 @@ class Brain:
         else:
             hit = None
         if not keeps_app(cmd, hit, focus_before, held, self.clicks_keep_app()):
-            self._plan_app = None
+            # In Background a plain key goes to the app opened last and cannot move the keys elsewhere.
+            plain = v == "press" and self.cfg.background and not (set(a["keys"]) | held) & CHORD_MODIFIERS
+            if not (plain and app is not None and app == self._opened_app):
+                self._plan_app = self._opened_app = None
+        if v == "open" and self.cfg.background and str(a.get("text", "")).strip().lower() in OPENED_APPS:
+            # In Background the client sends keys to the app it just opened.
+            self._plan_app = self._opened_app = OPENED_APPS[a["text"].strip().lower()]
         return {"targets": targets, "held": held, "app": app}
 
     async def _let_go_before_exit(self, why: str) -> None:
@@ -1716,7 +1729,7 @@ class Brain:
         # their time against the client's reports instead.
         self._client_stale = False
         self._planned_held = set(self.gate.held)
-        self._plan_app = await self.front_bundle()
+        self._plan_app = await self.front_bundle() or self._opened_app
         table = self.table
         request_t = self.clock.now()
         obs_t = max(frame.t, frame.meta.get("verified_t", frame.t))

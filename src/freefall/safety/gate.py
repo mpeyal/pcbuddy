@@ -596,6 +596,69 @@ CLOSE_COMBOS = [{"cmd", "q"}, {"cmd", "w"}]
 # a tab or document, Ctrl+Q quits (Linux apps, Firefox, Chrome).
 WINDOWS_CLOSE_COMBOS = [{"option", "f4"}, {"control", "f4"}, {"control", "w"}, {"control", "q"}]
 CLOSE_REASON = "quits or closes"
+MULTILINE_REASON = "multiline text presses Return"
+# `open "system ..."` (FreefallCore/SystemAction.swift) that end work or the connection.
+SYSTEM_ASKS = {
+    "system restart": "restarts this Mac",
+    "system shut down": "shuts this Mac down",
+    "system sleep": "puts this Mac to sleep",
+    "system wifi off": "turns Wi-Fi off, and Claude needs it",
+}
+_QUIT_APP = re.compile(r"system quit (.+)")
+_CLOSE_WINDOW = re.compile(r"system window close(?:all)?( .+)?")
+_ALARM_DELETE = re.compile(r"system alarm (?:(\d\d?:\d\d)\?? )?delete")
+
+
+def system_asks(name: object) -> str | None:
+    """Why `open "<name>"` asks the user first, or None."""
+    text = " ".join(str(name).lower().split())
+    if m := _ALARM_DELETE.fullmatch(text):
+        return f"deletes the {m[1]} alarm" if m[1] else "deletes the alarm"
+    if m := _QUIT_APP.fullmatch(text):
+        return f"closes {m[1]}"
+    if m := _CLOSE_WINDOW.fullmatch(text):
+        return f"closes a window of{m[1]}" if m[1] else "closes the window in front"
+    return SYSTEM_ASKS.get(text)
+
+
+def user_said_quit(name: object, task: str) -> bool:
+    """Did the user's own request name this app and say to close it? Then
+    `open "system quit <app>"` need not ask: the app itself still asks about
+    unsaved work."""
+    text = " ".join(str(name).lower().split())
+    window = _CLOSE_WINDOW.fullmatch(text)
+    m = window or _QUIT_APP.fullmatch(text)
+    said = " ".join(re.findall(r"\w+", task.lower()))
+    if not m or not re.search(r"\b(?:close|quit|exit|shut|kill)\b", said) or re.search(r"\b(?:don t|do not|never|without)\b", said):
+        return False
+    if window and not re.search(r"\bwindows?\b", said):
+        return False
+    words = [w for w in re.findall(r"\w+", m[1] or "") if w not in ("microsoft", "google", "apple", "adobe", "mozilla", "app")]
+    return bool(words or window) and all(re.search(rf"\b{re.escape(w)}\b", said) for w in words)
+
+
+# Here lines run without asking only when they are pasted as code (`is_code`): an
+# editor with a terminal inside, and web pages (Colab, but also web chats).
+CODE_APPS = re.compile(
+    r"com\.(?:microsoft\.vscode|todesktop\..*|jetbrains\..*|sublimetext\..*|apple\.safari|google\.chrome|brave\.browser"
+    r"|microsoft\.edgemac)|org\.mozilla\.firefox|company\.thebrowser\.browser",
+    re.I,
+)
+# The same rule as `isCode` in FreefallClient/Executor.swift, which pastes such text.
+_CODE = re.compile(
+    r"^[ \t]+\S|[{};:]\s*$|^\s*(?:def|class|import|from|for|while|if|func|let|var|const|return|print|#include)\b", re.M
+)
+
+
+def is_code(text: str) -> bool:
+    return "\n" in text and _CODE.search(text) is not None
+
+
+def lines_are_text(cmd: Command, bundle: str | None) -> bool:
+    """Several lines typed into `bundle` neither send nor run anything."""
+    if cmd.verb != "type" or not bundle:
+        return False
+    return bundle.lower() in DOCUMENT_APPS | {"com.apple.dt.xcode"} or (CODE_APPS.fullmatch(bundle) is not None and is_code(cmd.args["text"]))
 
 
 # $'...' as bash reads it (ANSI-C quoting). One linear scan per string, no
@@ -1215,6 +1278,8 @@ SINGLE_LINE_ROLES = {"AXTextField", "AXSearchField", "AXComboBox", "field", "com
 # and Firefox's placeholder. Compared lowercase.
 ADDRESS_BAR_IDS = frozenset({"web_browser_address_and_search_field", "urlbar-input"})
 ADDRESS_BAR_NAMES = frozenset({"address and search bar", "search or enter address"})
+# Firefox names its search engine there: "Search with Google or enter address".
+ADDRESS_BAR_NAMED = re.compile(r"search with [\w.!&' -]{1,40} or enter address", re.I)
 
 
 def presses_return(cmd: Command) -> bool:
@@ -1239,7 +1304,7 @@ def search_or_address_field(el: dict) -> bool:
     ident = el.get("id")
     if isinstance(ident, str) and ident.strip().lower() in ADDRESS_BAR_IDS:
         return True
-    return any(n.lower() in ADDRESS_BAR_NAMES for n in element_names(el))
+    return any(n.lower() in ADDRESS_BAR_NAMES or ADDRESS_BAR_NAMED.fullmatch(n) for n in element_names(el))
 
 
 # Document and editor apps (macOS bundle ids, lowercase), where Return in a
@@ -1288,6 +1353,8 @@ CODE_EDITOR_APPS = frozenset(
     }
 )
 EDITOR_APPS = DOCUMENT_APPS | CODE_EDITOR_APPS
+# Return here works something out: nothing to send, submit or delete.
+RETURN_IS_SAFE_APPS = frozenset({"com.apple.calculator"})
 MULTILINE_ROLES = {"AXTextArea", "document"}
 # How a code editor's own text area names itself: Xcode's "Source Editor",
 # VS Code's and Cursor's "Editor content; ...", JetBrains' "Editor for
@@ -1617,6 +1684,9 @@ def risk_answer(answers, name: str) -> Answer | None:
 
 
 class SafetyGate:
+    lines_ok: Command | None = None  # this `type` line was found to be only text (dispatch._finalize)
+    quit_ok: Command | None = None  # this line closes the app or window the user said to close (dispatch._finalize)
+
     def __init__(
         self,
         decider: Decider | None = None,
@@ -1755,14 +1825,16 @@ class SafetyGate:
         return None
 
     def rule_check(self, cmd: Command, held: Iterable[str] = ()) -> Verdict | None:
+        if cmd.verb == "open" and cmd is not self.quit_ok and (why := system_asks(cmd.args.get("text", ""))):
+            return Verdict("confirm", why)
         if cmd.verb in TEXT_VERBS:
             text = cmd.args["text"]
             v = self.text_rules(text)
             if v is not None:
                 return v
-            if has_line_break(text):
+            if has_line_break(text) and cmd is not self.lines_ok:
                 # Typing this presses Return mid-text in whatever app has focus.
-                return Verdict("confirm", "multiline text presses Return")
+                return Verdict("confirm", MULTILINE_REASON)
             mods = self.held_keys(held) & CHORD_MODIFIERS
             if mods:
                 # Under a held Cmd, Control or Option each typed character is
@@ -1973,6 +2045,9 @@ class SafetyGate:
                 if field is not None:
                     # Worded so the confirmation names it (dispatch.ask).
                     floor = f"the focused element is {element_describe(field)}, where Return may send"
+            if presses_return(cmd) and (app or "").lower() in RETURN_IS_SAFE_APPS:
+                if self.keys_down(cmd, held) <= {"return"} and not (floor or "").startswith("target is"):
+                    floor = None
             if not floor and cmd.verb in TEXT_VERBS and _tab_then_press(cmd.args["text"]):
                 # Tab moves focus mid-text; the space or line break after it
                 # presses whatever took focus.
@@ -2065,7 +2140,10 @@ class SafetyGate:
         """The close reason when the line, with the keys held now, quits an
         app or closes a window or tab, else None. Checked on its own, not
         through rule_check: an earlier rule (a delete combo, multiline text)
-        names the line first, and cmd+delete+q still quits."""
+        names the line first, and cmd+delete+q still quits. Restart and the
+        other SYSTEM_ASKS end more than an app does."""
+        if cmd.verb == "open" and cmd is not self.quit_ok and (why := system_asks(cmd.args.get("text", ""))):
+            return why
         keys = self.keys_down(cmd)
         if keys and (cmd.verb == "press" or not cmd.args.get("modifier") or keys - MODIFIER_KEYS):
             if any(c <= keys for c in self.close_combos):

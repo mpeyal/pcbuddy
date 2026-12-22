@@ -148,14 +148,26 @@ import Testing
         #expect(AgentCLI.antigravity.classify(exitCode: 2, output: "") == .signedOut)
     }
 
-    @Test func claudeLeadsToAnAPIKeyNotItsPlan() {
-        // Anthropic does not let other apps route requests through a Claude plan.
-        #expect(AgentCLI.claude.route == .manual("Anthropic"))
+    @Test func claudeIsItsOwnProviderInThePersonalBuild() {
+        #expect(AgentCLI.claude.route == .provider(BrainLaunch.claudeName))
+        #expect(BrainLaunch.spec(provider: BrainLaunch.claudeName, model: "") == "claude-cli:claude-opus-5-6")
+        #expect(BrainLaunch.provider(named: BrainLaunch.claudeName).keyAccount == nil)
+        #expect(Disclosure.company(vendor: "claude-cli") == "Anthropic")
         #expect(AgentCLI.codex.route == .provider(ChatGPTPlan.providerName))
         #expect(AgentCLI.antigravity.route == .manual("Gemini"))
         for cli in AgentCLI.allCases {
             if case .provider(let p) = cli.route { #expect(BrainLaunch.providers.contains { $0.name == p }) }
             if case .manual(let p) = cli.route { #expect(BrainLaunch.provider(named: p).keyAccount != nil) }
         }
+    }
+
+    @Test func handsFreeSwitchIsTheWordInTheFile() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("handsfree-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let url = HandsFree.url(home: dir)
+        #expect(!HandsFree.isOn(at: url))
+        #expect(HandsFree.set(.on, at: url) && HandsFree.isOn(at: url))
+        #expect(HandsFree.set(.wake, at: url) && HandsFree.setting(at: url) == .wake && HandsFree.isOn(at: url))
+        #expect(HandsFree.set(.off, at: url) && !HandsFree.isOn(at: url))
     }
 }

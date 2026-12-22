@@ -18,6 +18,7 @@ import asyncio
 import hashlib
 import importlib.metadata
 import os
+import re
 import shutil
 import sys
 import tempfile
@@ -28,6 +29,8 @@ from pathlib import Path
 from typing import Callable, Iterable
 
 import httpx
+
+from ..name import NAME
 
 RATE = 16_000
 THREADS = 4  # more is slower for Parakeet on the machines measured
@@ -337,6 +340,44 @@ def language(supported: tuple[str, ...]) -> str:
     return supported[0]
 
 
+# Whisper can fall into a loop on noise ("the state of the state of ..."), up
+# to 448 tokens: seconds of work for nothing. Speech needs far fewer than this.
+TOKENS_PER_S, TOKENS_EXTRA = 12, 24
+# Whisper is told what is likely to be said. Without this it hears "Hey, free
+# food" for the wake words in some accents, and "south sorry" for Safari.
+PROMPT = f" Hey {NAME}. Hey Freefall, open YouTube, Safari, Firefox, Chrome, Word, PowerPoint."
+_LOOP = re.compile(r"\b(\w[^.!?]{3,60}?)\b(?:\W+\1\b){5,}", re.I)
+
+
+def drop_loop(text: str) -> str:
+    """"" for a transcript that is one phrase over and over: nobody said that."""
+    return "" if _LOOP.search(text) or text.strip().lower().startswith(PROMPT.strip().lower()[:-14]) else text
+
+
+def prompted(inner, limit):
+    """`inner._decoding` of an onnx-asr Whisper with PROMPT as "what was said
+    before"; `limit()` is the most tokens the answer may have."""
+    import numpy as np
+
+    decode, words = inner._decoding, inner._tokens
+    letters = {byte: char for char, byte in inner._byte_decoder.items()}
+    rest, ids = "".join(letters[b] for b in PROMPT.encode()), [words["<|startofprev|>"]]
+    while rest:
+        n = next(n for n in range(len(rest), 0, -1) if rest[:n] in words)
+        ids.append(words[rest[:n]])
+        rest = rest[n:]
+
+    def decoding(features, tokens, max_length=448):
+        most = min(max_length, limit())
+        if tokens.shape[-1] < 2 or inner._tokens.get("<|en|>") not in tokens[0]:  # which language is it?; or not English
+            return decode(features, tokens, most)
+        before = np.repeat(np.array([ids], dtype=np.int64), len(tokens), axis=0)
+        out = decode(features, np.hstack((before, tokens)), min(448, most + len(ids)))
+        return out[:, len(ids) :]
+
+    return decoding
+
+
 class Model:
     def __init__(self, spec: str):
         import numpy as np
@@ -352,6 +393,10 @@ class Model:
         self.asr = onnx_asr.load_model(
             m.kind, str(model_dir(spec)), quantization=m.variant, sess_options=opts, providers=["CPUExecutionProvider"]
         )
+        self.max_tokens = 448
+        inner = getattr(self.asr, "asr", None)
+        if m.kind == "whisper" and isinstance(getattr(inner, "_tokens", None), dict):
+            inner._decoding = prompted(inner, lambda: self.max_tokens)
 
     def transcribe(self, pcm: bytes, rate: int, language_hint: str = "") -> str:
         np = self.np
@@ -362,8 +407,12 @@ class Model:
         if len(wave) < RATE // 10:
             return ""
         # The loaded model is shared. Override its default only for this utterance.
-        options = {"language": language_hint} if language_hint in MODELS[self.spec].languages else self.options
-        return str(self.asr.recognize(wave, sample_rate=RATE, **options)).strip()
+        # Whisper takes any hint: without one it guesses, and hears accented
+        # English as another language.
+        takes = language_hint in MODELS[self.spec].languages or (language_hint and MODELS[self.spec].kind == "whisper")
+        options = {"language": language_hint.split("-")[0].lower()} if takes else self.options
+        self.max_tokens = TOKENS_EXTRA + int(TOKENS_PER_S * len(wave) / RATE)
+        return drop_loop(str(self.asr.recognize(wave, sample_rate=RATE, **options)).strip())
 
 
 _model: Model | None = None
@@ -396,6 +445,13 @@ class LocalTranscription:
     async def warm(self) -> None:
         """Load the model now (seconds), so the first request does not wait."""
         await asyncio.to_thread(_run, self.name, None)
+
+    async def touch(self) -> None:
+        """Use the model on a moment of silence. On a Mac short of memory
+        macOS packs an unused model away, and getting it back takes longer
+        than the request itself."""
+        if _model is not None:
+            await asyncio.to_thread(_run, self.name, bytes(RATE // 5 * 2), RATE, self.language_hint)
 
     async def transcribe(self, pcm: bytes, rate: int) -> str:
         t0 = time.perf_counter()

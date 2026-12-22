@@ -45,6 +45,7 @@ import Testing
         "SafetyEvent": { _ = try JSONDecoder().decode(SafetyEvent.self, from: $0) },
         "ConfirmRequest": { _ = try JSONDecoder().decode(ConfirmRequest.self, from: $0) },
         "InkDraw": { _ = try JSONDecoder().decode(InkDraw.self, from: $0) },
+        "HeardEvent": { _ = try JSONDecoder().decode(HeardEvent.self, from: $0) },
         "SayEvent": { _ = try JSONDecoder().decode(SayEvent.self, from: $0) },
         "TaskUpdated": { _ = try JSONDecoder().decode(TaskUpdated.self, from: $0) },
         "ClockReport": { _ = try JSONDecoder().decode(ClockReport.self, from: $0) },

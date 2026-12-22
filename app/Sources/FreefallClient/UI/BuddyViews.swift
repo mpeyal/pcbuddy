@@ -173,7 +173,7 @@ public struct LabelPill: View {
         .floatingSurface(Capsule(), material: .ultraThinMaterial)
         .fixedSize()
         .accessibilityElement(children: .combine)
-        .accessibilityLabel("Freefall, \(text)")
+        .accessibilityLabel("Buddy, \(text)")
     }
 
     @ViewBuilder var labelText: some View {
@@ -193,19 +193,22 @@ public struct LabelPill: View {
     }
 }
 
-/// Countdown ring + summary + Cancel / Now. Replaces the label pill.
+/// Countdown ring + question + how to answer it by voice + No / Yes. Replaces
+/// the label pill. No answer in time means no.
 public struct ConfirmPill: View {
     public let summary: String
+    public let hint: String
     public let remaining: Double
     public let total: Double
     public var hovering = false
     public var onApprove: (BuddyModel.ConfirmSource) -> Void
     public var onCancel: () -> Void
 
-    public init(summary: String, remaining: Double, total: Double, hovering: Bool = false,
+    public init(summary: String, hint: String = "", remaining: Double, total: Double, hovering: Bool = false,
                 onApprove: @escaping (BuddyModel.ConfirmSource) -> Void, onCancel: @escaping () -> Void)
     {
         self.summary = summary
+        self.hint = hint
         self.remaining = remaining
         self.total = total
         self.hovering = hovering
@@ -225,14 +228,14 @@ public struct ConfirmPill: View {
             }
             .frame(width: 22, height: 22)
             Text(summary).font(Theme.Typography.label).foregroundStyle(Theme.Palette.ink).lineLimit(1)
-            Text("in \(secs) s").font(Theme.Typography.callout.monospacedDigit()).foregroundStyle(Theme.Palette.ink2)
+            if !hint.isEmpty { Text(hint).font(Theme.Typography.callout).foregroundStyle(Theme.Palette.ink2).lineLimit(1) }
             Rectangle().fill(Theme.Palette.hairlineStrong).frame(width: 0.5, height: 18)
-            Button("Cancel", action: onCancel)
+            Button("No", action: onCancel)
                 .buttonStyle(PillTextButton(color: Theme.Palette.ink, filled: true))
                 .keyboardShortcut(.cancelAction)
             // No Return shortcut: a Return still on its way from the agent's
             // own typed line must never approve. Esc still cancels.
-            Button("Now") { onApprove(Self.buttonSource()) }
+            Button("Yes") { onApprove(Self.buttonSource()) }
                 .buttonStyle(PillTextButton(color: Theme.Palette.canopy, filled: false))
         }
         .padding(.leading, 6)
@@ -241,9 +244,9 @@ public struct ConfirmPill: View {
         .floatingSurface(Capsule(), material: .ultraThinMaterial)
         .fixedSize()
         .accessibilityElement(children: .contain)
-        .accessibilityLabel("Freefall wants to \(summary.lowercased()) in \(secs) seconds")
-        .accessibilityAction(named: "Cancel", onCancel)
-        .accessibilityAction(named: "Do it now") { onApprove(.accessibility) }
+        .accessibilityLabel("Buddy asks: \(summary) \(secs) seconds to answer")
+        .accessibilityAction(named: "No", onCancel)
+        .accessibilityAction(named: "Yes") { onApprove(.accessibility) }
     }
 
     /// A click, or a key on the focused button (full keyboard access).

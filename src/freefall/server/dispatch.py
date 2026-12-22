@@ -1,13 +1,17 @@
 """Per-run bridge from the streaming planner to an acknowledging client."""
 
+import asyncio
 import base64
 import math
 import os
+import re
+import sys
+import time
 import uuid
 from contextlib import suppress
 from io import BytesIO
 
-from PIL import Image
+from PIL import Image, ImageChops
 from .. import draw
 from ..act.quartz import DryRunBackend
 from ..act.executor import Executor, ExecResult
@@ -17,8 +21,50 @@ from ..commands import COORD_VERBS, ELEMENT_REF_VERBS, GUIDE_VERBS, MUTATING, Co
 from ..elements import _clean_text
 from ..platforms import resolve_platform
 from ..act.keys import normalize_key
-from ..safety.gate import MODIFIER_KEYS, SafetyGate, _unside
+from ..safety.gate import (
+    CHAT_LIKE,
+    CLOSE_REASON,
+    MODIFIER_KEYS,
+    MULTILINE_REASON,
+    TERMINAL_LIKE,
+    SafetyGate,
+    Verdict,
+    _unside,
+    lines_are_text,
+    system_asks,
+    user_said_quit,
+)
 from ..tasks.routines import Recording
+
+
+def harmless_return(cmd, verdict) -> bool:
+    """Return in a named box that is no chat or terminal: a casual "okay" may answer."""
+    if cmd.verb != "press" or "return" not in cmd.args["keys"] or not verdict.reason.startswith("the focused element is"):
+        return False
+    box = verdict.reason.removesuffix(", where Return may send")
+    return '"' in box and not (CHAT_LIKE.search(box) or TERMINAL_LIKE.search(box))
+
+
+def plain_question(cmd, what: str, reason: str) -> str:
+    """What the card asks, in words for people: `Press Enter in “Search”?`"""
+    name = re.search(r'"((?:[^"\\]|\\.)+)"', what[len(cmd.raw) :])
+    name = name[1].replace("\\", "") if name else ""
+    name = name if len(name) <= 42 else name[:40].rstrip() + "…"
+    if cmd.verb == "press":
+        keys = "+".join({"return": "Enter"}.get(k, k.capitalize()) for k in cmd.args["keys"])
+        if reason == "the focused element is unknown":
+            return f"Press {keys}? I can't see what it will do"
+        if reason.startswith("the focused element"):
+            return f"Press {keys} in “{name}”?" if name else f"Press {keys} in this box?"
+        if reason.startswith(CLOSE_REASON):
+            return f"Press {keys}? It {CLOSE_REASON} this window"
+        return f"Press {keys} on “{name}”?" if name else f"Press {keys}?"
+    if cmd.verb == "open":
+        if why := system_asks(cmd.args.get("text", "")):
+            return f"Okay? This {why}"
+    elif name and cmd.verb in ("click", "el_press"):
+        return f"Click “{name}”?"
+    return f"{what[:1].upper()}{what[1:]}?"
 
 
 def target(cmd, frame):
@@ -95,17 +141,41 @@ def stale(cmd, frame, latest, now):
         latest.meta.get("display"),
     ):
         return True
+    return changed_at(cmd, frame, latest, point)
+
+
+def changed_at(cmd, frame, latest, point) -> bool:
+    """Something else is at the target now. A see-through window over a moving
+    background and picture compression change every pixel a little, which is
+    no reason to refuse a click: only clearly different pixels count."""
     if frame.jpeg == latest.jpeg:
         return False
     x, y = point["x"], point["y"]
     u, v = cmd.args.get("x2", x), cmd.args.get("y2", y)
-    box = (min(x, u) - 8, min(y, v) - 8, max(x, u) + 9, max(y, v) + 9)
+    box = (min(x, u) - 16, min(y, v) - 16, max(x, u) + 17, max(y, v) + 17)
 
     def pixels(f):
         with Image.open(BytesIO(f.jpeg)) as im:
-            return im.crop(box).tobytes()
+            return im.convert("L").crop(box)
 
-    return pixels(frame) != pixels(latest)
+    diff = ImageChops.difference(pixels(frame), pixels(latest)).histogram()
+    return sum(diff[STALE_LEVEL:]) > STALE_SHARE * sum(diff)
+
+
+STALE_LEVEL = 40  # of 255: how much a pixel's brightness must change to count
+STALE_SHARE = 0.04  # of the pixels around the target
+
+
+def checked_seq(cmd, frame, latest) -> int:
+    """The newest frame that shows the same thing at the target: the client
+    then only looks at what changed after it. Its own check knows one box
+    around all changes, so a clock and a spinner made every click late."""
+    point = target(cmd, frame)
+    same = point and latest is not None and latest is not frame and latest.seq > frame.seq and (
+        (frame.width, frame.height, frame.meta.get("display"), frame.meta.get("region"))
+        == (latest.width, latest.height, latest.meta.get("display"), latest.meta.get("region"))
+    )
+    return latest.seq if same and not changed_at(cmd, frame, latest, point) else frame.seq
 
 
 def _reported_name(name: str) -> str:
@@ -177,6 +247,19 @@ class WireGate(SafetyGate):
             else (verdict.reason if verdict.reason.startswith("the focused element") else "")
         )
         what = f"{cmd.raw} ({target})" if target else describe_command(cmd)
+        # Why it asks, for brain.log: roles and rule, never names or typed text.
+        why = verdict.reason.split('"')[0].strip()
+        focus = s.state.get("ax_focus")
+        print(
+            f"asking about {cmd.verb}: {why[:80]} (focus role {focus.get('role') if isinstance(focus, dict) else None}, "
+            f"read after {focus.get('after_cmd') if isinstance(focus, dict) else None}, last command {s.serial}, "
+            f"last focus move {getattr(s, 'focus_moved_serial', 0)})",
+            file=sys.stderr,
+            flush=True,
+        )
+        s.asking_about = (f"{what} {verdict.reason}", harmless_return(cmd, verdict))
+        s.asking = (key, time.monotonic())
+        await s.on_ask(what)
         approved = await s.request(
             key,
             "confirm.request",
@@ -185,7 +268,10 @@ class WireGate(SafetyGate):
             cmd_id=s.cmd_id,
             summary=what + (" (held: " + ", ".join(sorted(self.held)) + ")" if self.held else ""),
             countdown_s=60,
+            question=plain_question(cmd, what, verdict.reason),
+            hint=s.ask_hint(),
         )
+        s.asking = None
         await s.label("Working")
         return approved is True
 
@@ -243,9 +329,9 @@ class MissingKey(ValueError):
         elif platform == "windows":
             # The Windows client has no settings screen. The brain keeps the
             # user's environment, and setx keeps the key for every later start.
-            super().__init__(f"No key for {name}. Run setx {env} <your key> in a terminal, then start Freefall again.")
+            super().__init__(f"No key for {name}. Run setx {env} <your key> in a terminal, then start Buddy again.")
         elif platform == "linux":
-            super().__init__(f"No key for {name}. Run export {env}=<your key>, then start Freefall from that terminal.")
+            super().__init__(f"No key for {name}. Run export {env}=<your key>, then start Buddy from that terminal.")
         else:
             super().__init__(f"No key for {name}. Add it in Settings > Models, or export {env}=<your key>.")
 
@@ -296,7 +382,7 @@ class WireSink(Executor):
             cmd_id=s.cmd_id,
             line=cmd.raw,
             seq=frame.seq,
-            frame_seq=frame.seq,
+            frame_seq=checked_seq(cmd, frame, s.ring.newest()),
             mode=s.mode,
         )
         if point := target(cmd, frame):
@@ -370,6 +456,30 @@ RECOVERY_HINTS = {
     "inside one of its windows first; system-wide shortcuts such as Spotlight do not work here.",
     "open_not_found": "no app or folder has that name on this computer. Use the exact app name, or do the job "
     "in an app that is already open.",
+    "open_no_pictures": "there are no pictures in that folder. Name another folder, or tell the user with say.",
+    "system_failed": "the Mac did not do it directly. Use its page instead: open \"system wifi settings\" (or bluetooth, "
+    "appearance, wallpaper, ...).",
+    "no_volume": "the sound output in use has no volume the Mac can set. Tell the user with say.",
+    "no_brightness": "no screen here lets the Mac set its brightness. Tell the user with say.",
+    "screen_locked": "the Mac is locked. Only the user can unlock it: tell them with say, then finish.",
+    "clock_failed": 'the Clock app did not follow. Do it by hand: open "Clock" and look.',
+    "clock_busy": "Clock is in use (a timer is running already, or an alarm form is open). Do it by hand there: a second timer is behind its + button.",
+    "no_alarm": "Clock has no such alarm. Tell the user with say.",
+    "which_alarm": "there are several such alarms. Look at them in Clock, or ask the user which one.",
+    "unknown_app": "no app has that name. It was spoken and may be misheard: use the open app that sounds like it, else ask with say.",
+    "not_running": "that app is not open, so there is nothing to close. Do not open it.",
+    "still_open": "the app was told to quit and is still open: it may be asking the user about unsaved work. Do not open it "
+    "again and do not discard anything: tell the user with say what is on the screen.",
+    "no_window": "that app has no window open. Do not look for it: open the app if a window is needed.",
+    "window_failed": "the window did not change. Look, and use its own buttons or the Window menu.",
+    "no_timer": "no timer is running. Tell the user with say.",
+    "no_stopwatch": "the stopwatch is not running. If a timer is running the user may mean that: use the timer lines. Else tell the user with say.",
+    "typing_unverified": "some of the text may be in the field, perhaps in the wrong order. Look at it first; "
+    "if it is wrong, press cmd+a and type the whole text again.",
+    "no_slideshow": "no slideshow of Buddy is running.",
+    "open_timeout": "it did not open in time. macOS may be asking the user in a box whether Buddy may use that "
+    "folder: only the user may answer it, never click it. Reach the file from inside the app instead (press cmd+o), "
+    "or tell the user with say to answer the box.",
     "off_target_app": "this session is limited to one app, so another app or a folder cannot be opened. Do the "
     "task inside the shared app, or tell the user with say what you need them to share.",
     "element_disabled": "that element is disabled right now. Look at the screenshot for what must happen first.",
@@ -379,6 +489,7 @@ RECOVERY_HINTS = {
     "and ask the user to switch to Drive mode.",
 }
 MAX_RECOVERIES = 2  # refusals in a row before the task stops
+FOCUS_WAIT_S = 2.5  # the longest wait for a focus report before the user is asked
 FOCUS_REPORT_LAG_S = 1.2  # a client.state this long after a focus move reflects it
 
 
@@ -408,6 +519,7 @@ def client_to_session(at, frame):
 
 class SessionBrain(Brain):
     recording: Recording | None = None
+    asked_for = ""  # an instant request in the user's words (a planned one is `task`)
     _recoveries = 0
     stops_on_refused_line = False  # _dispatch below stops or recovers on each line
 
@@ -454,6 +566,16 @@ class SessionBrain(Brain):
             return None
         return bundle
 
+    def front_before_line(self):
+        """The bundle id of the app in front, from a report read after the last
+        line that was sent: this one has its number already but is still here,
+        so `front_bundle` knows nothing yet. None: no such report."""
+        s = self.executor.s
+        bundle, focus = s.state.get("frontmost_bundle"), s.state.get("ax_focus")
+        if not isinstance(bundle, str) or len(bundle) > 255 or not isinstance(focus, dict) or self.client_focus() is None:
+            return None
+        return bundle if _cmd_serial(focus.get("after_cmd")) >= _cmd_serial(s.sent_cmd_id) else None
+
     def _note_focus_moved(self):
         # Kept on the session, not this brain: each task (and each Insert)
         # gets a new brain, and the client's report may predate any of them.
@@ -495,6 +617,43 @@ class SessionBrain(Brain):
         if context:
             el["dialog"] = context
         return el
+
+    def request(self) -> str:
+        """The user's own words. `raw` names every direct line "Direct commands"."""
+        return self.asked_for or getattr(self, "task", "")
+
+    async def _finalize(self, cmd, assessed):
+        """Before asking the user only because the focused element is unknown,
+        wait for the client's next focus report (it comes about a second after
+        a line that moved focus) and check the line again with what it names.
+        A field that is safe runs; a button, a chat box or no report asks."""
+        if assessed.action == "confirm" and assessed.reason == "the focused element is unknown" and not self.executor.s.local:
+            focus, until = self.client_focus(), time.monotonic() + FOCUS_WAIT_S
+            while focus is None and time.monotonic() < until and not self._stopping():
+                await asyncio.sleep(0.05)
+                focus = self.client_focus()
+            if focus is not None and not self._stopping():
+                context = f"Task: {self.task}\nRecent: {'; '.join(self.confirmed[-4:])}"
+                assessed = await self.gate.assess(
+                    cmd,
+                    self.executor.s.ring.newest(),
+                    context,
+                    targets=[focus],
+                    allow_fast=False,
+                    app=await self.front_bundle() or self._opened_app,
+                )
+        if assessed.action == "confirm" and cmd.verb == "open" and user_said_quit(cmd.args.get("text", ""), self.request()):
+            self.gate.quit_ok = cmd
+            assessed = Verdict("allow", "the user asked to close it", assessed.risk, assessed.decision_ms, assessed.backend)
+        if assessed.action == "confirm" and assessed.reason == MULTILINE_REASON and not self.executor.s.local:
+            # Lines of text in a document, and pasted code, press no button and send nothing.
+            until = time.monotonic() + FOCUS_WAIT_S
+            while self.front_before_line() is None and time.monotonic() < until and not self._stopping():
+                await asyncio.sleep(0.05)
+            if lines_are_text(cmd, self.front_before_line()) and not self.gate.held_keys():
+                self.gate.lines_ok = cmd
+                assessed = Verdict("allow", "lines of text in an editor", assessed.risk, assessed.decision_ms, assessed.backend)
+        return await super()._finalize(cmd, assessed)
 
     async def _dispatch(self, cmd, timing, frame, assessment=None, plan=None):
         if cmd.verb == "point" or self.refuses(cmd):
@@ -544,6 +703,10 @@ class SessionBrain(Brain):
             # decides what happens next.
             return
         error = timing.extra.get("error")
+        if cmd.verb in MUTATING or cmd.verb == "wait":
+            on = self._under(cmd)
+            went = f"failed: {error}" if error else "refused" if timing.extra.get("verdict") == "deny" else "ok"
+            self.did.append(f"{cmd.raw[:90]}{f' [on {on[:60]}]' if on else ''} -> {went[:60]}")
         if error and (cmd.verb in draw.ALL_DRAW_VERBS or cmd.verb in READS_ITS_FRAME):
             # A drawing the client could not show (over a password field, too
             # many on screen, drawing paused), or an inspect the client failed:
@@ -555,6 +718,9 @@ class SessionBrain(Brain):
             # A previous click may have succeeded. Its screen cannot verify the refused step.
             self._refused_turn = True
             self.interrupt("command rejected")
+            # Why, for brain.log: the verb only, never what was typed.
+            why = error or f"{timing.extra.get('verdict')}, {timing.extra.get('reason') or 'no reason given'}"
+            print(f"refused {cmd.verb}: {why}"[:300], file=sys.stderr, flush=True)
             if error == "stale_target":
                 if not await s.ring.wait_for(lambda f: f.seq > frame.seq, 5):
                     self.killswitch.trigger("no fresh frame")

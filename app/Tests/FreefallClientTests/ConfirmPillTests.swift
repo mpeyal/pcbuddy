@@ -40,6 +40,37 @@ import FreefallCore
         #expect(m.confirm == nil && b.answers.count == 1 && b.answers[0] == ("c1", true))
     }
 
+    /// The brain sends the question in plain words and how to answer it; an
+    /// older one only the line.
+    @Test func theCardShowsTheQuestionAndHowToAnswer() throws {
+        let new = try JSONDecoder().decode(ConfirmRequest.self, from: Data(#"{"confirm_id":"k","summary":"press return (x)","countdown_s":60,"question":"Press Enter?","hint":"Say yes or no"}"#.utf8))
+        #expect(new.question == "Press Enter?" && new.hint == "Say yes or no")
+        let old = try JSONDecoder().decode(ConfirmRequest.self, from: Data(#"{"confirm_id":"k","summary":"press return (x)","countdown_s":60}"#.utf8))
+        #expect(old.question == nil && old.hint == nil)
+        let m = BuddyModel()
+        m.requestConfirm(id: "k", summary: "Press Enter?", hint: "Say yes or no", countdown: 30)
+        #expect(m.confirm?.hint == "Say yes or no" && m.state == .waiting)
+    }
+
+    @Test func calledByNameItShowsThatItListens() throws {
+        let m = BuddyModel()
+        m.listen(for: 8)
+        #expect(m.state == .listening && m.labelText == "Listening")
+        for busy in [BuddyState.working, .thinking, .waiting] {
+            m.set(state: busy)
+            m.listen(for: 8)
+            #expect(m.state == busy)  // never over a task or a question
+        }
+        #expect(try JSONDecoder().decode(HeardEvent.self, from: Data(#"{"text":"","listening":8}"#.utf8)).listening == 8)
+        #expect(try JSONDecoder().decode(HeardEvent.self, from: Data(#"{"text":"hi"}"#.utf8)).listening == nil)
+    }
+
+    @Test func aQuestionStaysUntilItCanBeAnswered() {
+        #expect(!BuddyModel.Bubble(text: "Which one?", style: .say, start: 0).expired(at: 20))
+        #expect(BuddyModel.Bubble(text: "Which one?", style: .say, start: 0).expired(at: 40))
+        #expect(BuddyModel.Bubble(text: "Done.", style: .say, start: 0).expired(at: 20))
+    }
+
     @Test func inputFreefallPostedNeverApproves() {
         for reason in ["the event was posted by Freefall", "Freefall was posting input"] {
             let (m, b) = model()
