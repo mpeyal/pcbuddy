@@ -1,0 +1,58 @@
+#!/bin/sh
+# Rebuild "Buddy.app" from src/ (personal use on this Mac only). Made from Freefall.
+# The old app is kept as "Buddy (previous).app".
+set -eu
+ROOT="$(cd "$(dirname "$0")" && pwd)"
+SRC="$ROOT/src"; APP="$ROOT/Buddy.app"; NEW="$ROOT/.build-new.app"; OLD="$ROOT/Buddy (previous).app"
+export DEVELOPER_DIR=/Library/Developer/CommandLineTools
+if pgrep -f "Buddy.app/Contents/MacOS/Freefall" >/dev/null; then echo "Quit Buddy first."; exit 1; fi
+
+cd "$SRC/app"
+/usr/bin/xcrun swift build -c release --product FreefallApp
+BIN="$(/usr/bin/xcrun swift build -c release --show-bin-path)"
+
+rm -rf "$NEW"
+ditto "$APP" "$NEW"
+cp "$BIN/FreefallApp" "$NEW/Contents/MacOS/Freefall"
+SITE="$NEW/Contents/Resources/brain/python/lib/python3.13/site-packages"
+rsync -a --delete --exclude __pycache__ "$SRC/src/freefall/" "$SITE/freefall/"
+# Presentations: python-pptx (MIT), lxml (BSD), XlsxWriter (BSD).
+for p in pptx lxml xlsxwriter; do rsync -a --delete --exclude __pycache__ "$ROOT/vendor/$p/" "$SITE/$p/"; done
+find "$SITE/lxml" -name '*.so' -exec codesign --force --sign - {} +
+"$NEW/Contents/Resources/brain/python/bin/python3" -I -m compileall -q -f --invalidation-mode unchecked-hash "$SITE/freefall"
+
+# The name, and what macOS shows when it asks for a permission. The bundle id
+# and the executable stay the same, so the permissions given before still count.
+P="$NEW/Contents/Info.plist"; set_plist() { /usr/libexec/PlistBuddy -c "Set :$1 $2" "$P" 2>/dev/null || /usr/libexec/PlistBuddy -c "Add :$1 string $2" "$P"; }
+set_plist CFBundleName Buddy
+set_plist CFBundleDisplayName Buddy
+set_plist NSHumanReadableCopyright "Made from Freefall, MIT License, Copyright (c) 2026 Freefall contributors"
+set_plist NSAccessibilityUsageDescription "Buddy uses Accessibility to press buttons and type in apps for you, and to stop the moment you touch the mouse or keyboard."
+set_plist NSAppleEventsUsageDescription "Buddy uses Apple Events to control apps on your Mac when you ask it to."
+set_plist NSScreenCaptureUsageDescription "Buddy looks at your screen so it can see what you ask about and check its own work."
+set_plist NSMicrophoneUsageDescription "Buddy listens while you hold the talk key, and for Hey Buddy while hands-free is on. Hands-free speech is turned into text on this Mac."
+# macOS slows down apps without a window (App Nap); this one listens all the time.
+/usr/libexec/PlistBuddy -c "Set :NSAppSleepDisabled true" "$P" 2>/dev/null || /usr/libexec/PlistBuddy -c "Add :NSAppSleepDisabled bool true" "$P"
+cp "$SRC/LICENSE" "$NEW/Contents/Resources/LICENSE-Freefall.txt"
+
+ENTS="$(mktemp)"
+/usr/libexec/PlistBuddy -c "Add :com.apple.security.cs.disable-library-validation bool true" -c "Add :com.apple.security.device.audio-input bool true" "$ENTS.plist" >/dev/null
+codesign --force --sign - --options runtime --entitlements "$ENTS.plist" "$NEW/Contents/Resources/brain/python/bin/python3.13"
+rm -f "$ENTS" "$ENTS.plist"
+
+# A fixed local identity (app/scripts/local-identity.sh), so macOS keeps the
+# app's permissions. Its keychain is on the search list only while signing.
+OLD_KCS="$(security list-keychains -d user | sed -e 's/^[[:space:]]*"//' -e 's/"[[:space:]]*$//')"
+set_kcs() { set --; while IFS= read -r k; do [ -n "$k" ] && set -- "$@" "$k"; done; security list-keychains -d user -s "$@"; }
+trap 'printf "%s\n" "$OLD_KCS" | set_kcs' EXIT
+ID="$(scripts/local-identity.sh)"
+KC="$HOME/Library/Keychains/freefall-signing.keychain-db"
+printf '%s\n%s\n' "$OLD_KCS" "$KC" | set_kcs
+codesign --force --keychain "$KC" --sign "$ID" --timestamp=none --options runtime \
+  --entitlements "$SRC/app/Resources/Freefall.entitlements" "$NEW"
+codesign --verify --deep --strict "$NEW"
+
+rm -rf "$OLD"
+mv "$APP" "$OLD"
+mv "$NEW" "$APP"
+echo "Built $APP"

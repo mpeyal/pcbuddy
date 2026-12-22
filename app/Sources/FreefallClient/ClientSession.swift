@@ -392,7 +392,7 @@ public final class ClientSession {
         return true
     }
 
-    public static let unverifiedBrain = "Another program is answering on the brain's port and could not prove it is the brain Freefall started. Nothing was sent to it."
+    public static let unverifiedBrain = "Another program is answering on the brain's port and could not prove it is the brain Buddy started. Nothing was sent to it."
 
     /// A capturer for this session. A restart (Private mode retry) continues
     /// the numbering: the brain refuses a frame whose seq is not above the
@@ -833,6 +833,8 @@ public final class ClientSession {
         publishState(force: true)
     }
 
+    private var lastStateAt = 0.0
+
     func publishState(force: Bool = false) {
         guard mayTalk else { return }
         let front = Apps.frontmost
@@ -877,8 +879,13 @@ public final class ClientSession {
         // Only on change, and the pointer only coarsely, to keep traffic low.
         var coarse = s
         coarse.pointer = .init(x: (p.x / 50).rounded() * 50, y: (p.y / 50).rounded() * 50)
-        guard coarse != lastState else { return }
+        // While a task runs, also once a second unchanged: the brain trusts a
+        // focus report only when it arrives a while after the last key or
+        // click, and an unchanged field would otherwise never be reported again.
+        let now = clock.now()
+        guard coarse != lastState || (planning && now - lastStateAt >= 1) else { return }
         lastState = coarse
+        lastStateAt = now
         var data = (try? JSONValue.from(s)) ?? [:]
         if case .object(var o) = data {
             o["drive_consent"] = .bool(config.driveConsent)
@@ -905,7 +912,8 @@ public final class ClientSession {
             if let l = try? env.payload(LabelUpdated.self) {
                 // The first response can take seconds. A confirmation
                 // is waiting for the user to click or type.
-                planning = l.label == "Thinking" || l.label == "Working"
+                // With a detail it is a background job (slides): the user may go on working.
+                planning = l.label == "Thinking" || (l.label == "Working" && l.detail == nil)
                 if l.label == "Paused" || l.label == "Listening" {
                     takeoverPending = false
                     halt(nack: nil)
@@ -942,6 +950,17 @@ public final class ClientSession {
             if let i = try? env.payload(InkDraw.self) { ink(i) }
         case EventType.say:
             if let s = try? env.payload(SayEvent.self) { say(s.text) }
+        case EventType.handsfreeHeard:
+            stopSpeaking()  // the user talks: Freefall goes quiet
+            Slideshow.leave()
+            guard let heard = try? env.payload(HeardEvent.self) else { break }
+            guard !heard.text.isEmpty else {  // only quiet, no request yet
+                if let seconds = heard.listening { overlay?.model.listen(for: seconds) }
+                break
+            }
+            resumeInput()
+            overlay?.model.dismissConfirm()
+            overlay?.model.transcript(heard.text)
         case EventType.taskUpdated:
             if let t = try? env.payload(TaskUpdated.self) {
                 if t.state == "done", overlay?.model.state != .error { overlay?.model.set(state: .done) }
@@ -1018,7 +1037,7 @@ public final class ClientSession {
 
     func confirm(_ r: ConfirmRequest) {
         if let o = overlay {
-            o.model.requestConfirm(id: r.confirm_id, summary: r.summary,
+            o.model.requestConfirm(id: r.confirm_id, summary: r.question ?? r.summary, hint: r.hint ?? "",
                                    countdown: Self.confirmWait(requested: r.countdown_s, limit: confirmCountdown))
         } else {
             let ok = config.autoConfirm ?? false
@@ -1376,6 +1395,8 @@ public final class ClientSession {
         inFlight = nil
         busy = false
         generation = UUID()
+        executor.interruption.set(true)  // long typing ends now, not when it is through
+        defer { executor.interruption.set(false) }
         let released = work.sync {
             simulation.releaseAll()
             return executor.releaseAll()

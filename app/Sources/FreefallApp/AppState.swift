@@ -146,8 +146,9 @@ final class AppState: ObservableObject {
                 status = .off
                 cancelFirstLook("Stopped: the mode changed.")
                 // Live sends no request that would reconnect: without a new
-                // session its open mic would stream to nothing.
-                if live { connect() }
+                // session its open mic would stream to nothing. Hands-free
+                // listens only inside a session, so it needs one too.
+                if live || handsFreeOn() { connect() }
             }
         }
     }
@@ -172,6 +173,11 @@ final class AppState: ObservableObject {
         set { defaults.set(newValue, forKey: "providerPickedForMe") }
     }
     var pickingFirstModel = false
+    /// The hands-free switch; the app delegate sets the real one (tests never read the user's file).
+    var handsFreeOn: () -> Bool = { false }
+    /// How long a confirmation waits. Hands-free the user may not be at the
+    /// screen and answers by voice, so it stays longer before it counts as no.
+    var confirmSeconds: Double { handsFreeOn() ? 30 : Double(countdown) }
     @Published var driveConsent: Bool { didSet { defaults.set(driveConsent, forKey: "driveConsent"); if !driveConsent && mode == .drive { mode = .background } } }
     /// Ask before sending, deleting, paying or entering credentials (default
     /// on). Off: Freefall asks only before quitting an app or closing a window
@@ -185,7 +191,7 @@ final class AppState: ObservableObject {
                 return
             }
             defaults.set(countdown, forKey: "countdown")
-            session?.confirmCountdown = Double(countdown)
+            session?.confirmCountdown = confirmSeconds
         }
     }
     @Published var showBuddy: Bool { didSet { defaults.set(showBuddy, forKey: "showBuddy"); overlay.model.visible = showBuddy } }
@@ -279,7 +285,7 @@ final class AppState: ObservableObject {
     /// "Play a test reply" (onboarding and Settings > Voice): one fixed line in
     /// the picked voice. No microphone, no brain. The cloud voice sends only
     /// this line to OpenAI, and only with its key saved; otherwise it plays on this Mac.
-    static let testReplyText = "Hi, I'm Freefall. Hold the talk keys and tell me what to do."
+    static let testReplyText = "Hi, I'm Buddy. Hold the talk keys and tell me what to do."
     var testVoice: SpeechEngine?
 
     func playTestReply(_ text: String = AppState.testReplyText) {
@@ -766,7 +772,7 @@ final class AppState: ObservableObject {
         if firstLook, !OnboardingFlow.firstLookAllowed(autoStartBrain: autoStartBrain, brainURL: url.absoluteString,
                                                        sessionOpen: false) {
             status = .off
-            failPending("The first look needs Freefall to start its own brain on this Mac (Settings > Brain).")
+            failPending("The first look needs Buddy to start its own brain on this Mac (Settings > Brain).")
             return
         }
         status = .connecting
@@ -916,7 +922,7 @@ final class AppState: ObservableObject {
         cfg.captureMode = captureMode
         cfg.targetApp = captureMode == .app ? sharedApp : nil  // Private mode: input and capture stay in that app
         cfg.confirmations = confirmRisky
-        cfg.confirmCountdown = Double(countdown)
+        cfg.confirmCountdown = confirmSeconds
         cfg.captureEnabled = disclosureAccepted
         cfg.pointerTolerance = pointerTolerance
         cfg.capture.includeOwnWindows = letModelSeeFreefall

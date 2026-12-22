@@ -38,6 +38,8 @@ public enum EventType {
     public static let confirmRequest = "confirm.request"
     public static let inkDraw = "ink.draw"
     public static let say = "say"
+    /// Hands-free heard a request ("Hey Freefall ..."): input resumes after a stop.
+    public static let handsfreeHeard = "handsfree.heard"
     public static let taskUpdated = "task.updated"
     public static let clockReport = "clock.report"
     public static let error = "error"
@@ -590,6 +592,9 @@ public struct ConfirmRequest: Codable, Equatable, Sendable {
     public var cmd_id: String?
     public var summary: String
     public var countdown_s: Double
+    /// The question in plain words, and how to answer it by voice.
+    public var question: String?
+    public var hint: String?
     public init(confirmID: String, cmdID: String?, summary: String, countdown: Double) {
         self.confirm_id = confirmID
         self.cmd_id = cmdID
@@ -612,6 +617,12 @@ public struct InkDraw: Codable, Equatable, Sendable {
 }
 
 public struct SayEvent: Codable, Equatable, Sendable { public var text: String }
+
+public struct HeardEvent: Codable, Equatable, Sendable {
+    public var text: String
+    /// Hands-free was called and waits this many seconds for the request.
+    public var listening: Double?
+}
 
 public struct RoutineStep: Codable, Equatable, Sendable {
     public var action: String

@@ -520,7 +520,7 @@ def test_unmatched_text_still_goes_to_the_model(monkeypatch):
         # stop stays an app, and a host keeps its https link.
         ("Open Notes.", 'open "Notes"', "open_not_found", "no app or folder"),
         ("Open Amazon.com.", 'open "https://Amazon.com"', "open_not_found", "no app or folder"),
-        ("open YouTube", 'open "YouTube"', "off_target_app", "only acts in its target app"),
+        ("open YouTube", 'open "https://www.youtube.com"', "off_target_app", "only acts in its target app"),
     ],
 )
 def test_open_refusals_stay_instant_and_never_call_planner(
@@ -544,3 +544,22 @@ def test_open_refusals_stay_instant_and_never_call_planner(
 
     asyncio.run(run())
     assert net.calls == []
+
+
+@pytest.mark.parametrize(
+    ("said", "text"),
+    [
+        ("Show me the slideshow.", "slideshow"),
+        ("play a slideshow of images inside those folders", "slideshow"),
+        ("play the slideshow of images inside the pictures folder", "slideshow Pictures"),
+        ("start a slide show from Thesis draft", "slideshow Thesis draft"),
+    ],
+)
+def test_slideshows(said, text):
+    assert instant.match(said) == instant.Intent("open", text=text)
+
+
+def test_slideshows_end_and_leave_the_rest_to_the_model():
+    assert instant.match("stop the slideshow") == instant.Intent("open", text="slideshow stop")
+    for said in ("play slideshow and turn on music", "show me a slideshow about cats", "make a slideshow of my trip, with music"):
+        assert instant.match(said) is None

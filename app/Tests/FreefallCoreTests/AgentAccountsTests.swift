@@ -158,4 +158,14 @@ import Testing
             if case .manual(let p) = cli.route { #expect(BrainLaunch.provider(named: p).keyAccount != nil) }
         }
     }
+
+    @Test func handsFreeSwitchIsTheWordInTheFile() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("handsfree-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let url = HandsFree.url(home: dir)
+        #expect(!HandsFree.isOn(at: url))
+        #expect(HandsFree.set(.on, at: url) && HandsFree.isOn(at: url))
+        #expect(HandsFree.set(.wake, at: url) && HandsFree.setting(at: url) == .wake && HandsFree.isOn(at: url))
+        #expect(HandsFree.set(.off, at: url) && !HandsFree.isOn(at: url))
+    }
 }

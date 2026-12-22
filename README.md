@@ -1,3 +1,5 @@
+> **Buddy** is a personal build of Freefall. What is different and how to build it: [personal/README.md](personal/README.md). The rest of this page is the original Freefall README.
+
 <h1 align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="assets/freefall-logo-dark.png">

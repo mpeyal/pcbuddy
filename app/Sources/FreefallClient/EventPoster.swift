@@ -137,12 +137,14 @@ public final class CGEventPoster: EventPoster {
             downStrokes[key] = e.kind == .keyDown ? stroke : nil
         case .unicode:
             let units = Array((e.text ?? "").utf16)
+            // One character named as a key: sent with its own key code and Shift, as the keyboard would.
+            let stroke = e.key.flatMap { KeyboardLayout.shared.stroke(for: $0) }
             for down in [true, false] {
-                guard let ev = CGEvent(keyboardEventSource: source, virtualKey: 0, keyDown: down) else {
+                guard let ev = CGEvent(keyboardEventSource: source, virtualKey: CGKeyCode(stroke?.code ?? 0), keyDown: down) else {
                     throw PostError.createFailed("unicode")
                 }
                 units.withUnsafeBufferPointer { ev.keyboardSetUnicodeString(stringLength: units.count, unicodeString: $0.baseAddress) }
-                tag(ev, flags: e.flags)
+                tag(ev, flags: e.flags | (stroke?.flags ?? 0))
                 deliver(ev, target)
             }
         case .scroll:

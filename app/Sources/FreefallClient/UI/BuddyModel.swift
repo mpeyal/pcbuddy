@@ -26,27 +26,30 @@ public final class BuddyModel: ObservableObject {
     }
 
     public struct Bubble: Equatable {
-        public enum Style: Equatable { case transcript, say }
+        /// `progress`: what a long job is at now; typed on, and there until the next one or the end.
+        public enum Style: Equatable { case transcript, say, progress }
         public var text: String
         public var style: Style
         public var start: Double
         /// Characters visible at `time` (type-on 22 ms per char, capped 0.9 s).
         public func visible(at time: Double) -> Int {
-            guard style == .say else { return text.count }
+            guard style != .transcript else { return text.count }
             let per = min(0.022, 0.9 / Double(max(1, text.count)))
             return min(text.count, max(0, Int((time - start) / per)))
         }
+        /// A question stays while its answer is waited for (ANSWER_S in audio/handsfree.py).
+        var hold: Double { text.hasSuffix("?") ? 30 : 3 }
         public func expired(at time: Double) -> Bool {
             guard style == .say else { return false }
             let typed = min(0.9, 0.022 * Double(text.count))
             let words = Double(text.split(separator: " ").count)
-            return time > start + typed + 3 + 0.04 * words + Theme.Duration.slow
+            return time > start + typed + hold + 0.04 * words + Theme.Duration.slow
         }
         public func opacity(at time: Double) -> Double {
             guard style == .say else { return 1 }
             let typed = min(0.9, 0.022 * Double(text.count))
             let words = Double(text.split(separator: " ").count)
-            let fadeStart = start + typed + 3 + 0.04 * words
+            let fadeStart = start + typed + hold + 0.04 * words
             return time < fadeStart ? 1 : max(0, 1 - (time - fadeStart) / Theme.Duration.slow)
         }
     }
@@ -54,6 +57,7 @@ public final class BuddyModel: ObservableObject {
     public struct Confirm: Equatable {
         public var id: String
         public var summary: String
+        public var hint: String = ""  // how to answer by voice
         public var total: Double
         public var start: Double
         public var pausedFor: Double = 0
@@ -129,7 +133,16 @@ public final class BuddyModel: ObservableObject {
 
     public func setLabel(_ label: String, detail: String? = nil) {
         let s = BuddyState(label: label)
-        set(state: s, text: s == .working ? String((detail ?? label).prefix(28)) : (s == .idle ? "" : label))
+        // "Done" and what went wrong stay readable: the brain says it is idle again right after them.
+        if s == .idle, state == .done || state == .error, let until = stateReset, Self.now < until { return }
+        // The bubble has the whole detail; the pill only its start ("Slide 3").
+        let short = (detail ?? label).prefix { $0 != ":" }.prefix(28)
+        set(state: s, text: s == .working ? String(short) : (s == .idle ? "" : label))
+        if s == .working, let detail, !detail.isEmpty {
+            if bubble?.style != .progress || bubble?.text != detail { bubble = Bubble(text: detail, style: .progress, start: Self.now) }
+        } else if bubble?.style == .progress {
+            bubble = nil
+        }
     }
 
     public func set(state s: BuddyState, text: String? = nil) {
@@ -138,10 +151,13 @@ public final class BuddyModel: ObservableObject {
         labelText = text ?? s.word
         if changed {
             lastStateChange = Self.now
-            Announcer.shared.announce("Freefall is \(labelText.isEmpty ? "idle" : labelText)")
+            Announcer.shared.announce("Buddy is \(labelText.isEmpty ? "idle" : labelText)")
         }
         errorStart = s == .error ? Self.now : nil
-        if s == .done { burstStart = Self.now }
+        if s == .done {
+            burstStart = Self.now
+            if let style = bubble?.style, style != .say { bubble = nil }  // the request was carried out: show Done instead
+        }
         stateReset = (s == .error || s == .done) ? Self.now + 4 : nil
         if s != .waiting, let c = confirm {
             // Never drop a pending confirmation silently: the brain is blocked
@@ -150,6 +166,13 @@ public final class BuddyModel: ObservableObject {
             cancelPreview()  // the previewed line will not run
             onConfirm?(c.id, false)
         }
+    }
+
+    /// "Hey Buddy" was heard: show that the next words count.
+    public func listen(for seconds: Double) {
+        guard confirm == nil, ![.working, .thinking, .waiting].contains(state) else { return }
+        set(state: .listening, text: "Listening")
+        stateReset = Self.now + min(30, max(1, seconds))
     }
 
     /// A few plain words on the pill: 40 characters at most, never cut mid-word.
@@ -178,9 +201,9 @@ public final class BuddyModel: ObservableObject {
 
     static func liveInjectedReason() -> String? {
         if let e = (NSApp as NSApplication?)?.currentEvent, InjectedInput.isOurs(e.cgEvent) {
-            return "the event was posted by Freefall"
+            return "the event was posted by Buddy"
         }
-        return InjectedInput.shared.posting ? "Freefall was posting input" : nil
+        return InjectedInput.shared.posting ? "Buddy was posting input" : nil
     }
 
     /// Why this approval does not count, or nil.
@@ -189,10 +212,10 @@ public final class BuddyModel: ObservableObject {
         return injected
     }
 
-    public func requestConfirm(id: String, summary: String, countdown: Double) {
-        confirm = Confirm(id: id, summary: summary, total: max(1, countdown), start: clock())
+    public func requestConfirm(id: String, summary: String, hint: String = "", countdown: Double) {
+        confirm = Confirm(id: id, summary: summary, hint: hint, total: max(1, countdown), start: clock())
         set(state: .waiting, text: "Waiting for you")
-        Announcer.shared.announce("Freefall wants to \(summary.lowercased()) in \(Int(countdown)) seconds", high: true)
+        Announcer.shared.announce("Buddy asks: \(summary) \(hint)", high: true)
     }
 
     /// A "no" always counts. A "yes" counts only from the user: never in the
@@ -210,6 +233,13 @@ public final class BuddyModel: ObservableObject {
         if !approved { cancelPreview() }  // declined or timed out: the previewed line will not run
         onConfirm?(c.id, approved)
         set(state: approved ? .working : .idle)
+    }
+
+    /// The brain took the answer itself (the user said it): the pill goes, nothing is sent.
+    public func dismissConfirm() {
+        guard confirm != nil else { return }
+        confirm = nil
+        set(state: .working)
     }
 
     public func hoverConfirm(_ inside: Bool) {
