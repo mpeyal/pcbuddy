@@ -5,7 +5,7 @@ set -eu
 ROOT="$(cd "$(dirname "$0")" && pwd)"
 SRC="$ROOT/src"; APP="$ROOT/Buddy.app"; NEW="$ROOT/.build-new.app"; OLD="$ROOT/Buddy (previous).app"
 export DEVELOPER_DIR=/Library/Developer/CommandLineTools
-if pgrep -f "Buddy.app/Contents/MacOS/Freefall" >/dev/null; then echo "Quit Buddy first."; exit 1; fi
+if pgrep -f "$APP/Contents/MacOS/Freefall" >/dev/null; then echo "Quit Buddy first."; exit 1; fi
 
 cd "$SRC/app"
 /usr/bin/xcrun swift build -c release --product FreefallApp
