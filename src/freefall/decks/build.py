@@ -21,6 +21,7 @@ from pptx.oxml import parse_xml
 from pptx.oxml.ns import qn
 from pptx.util import Emu, Inches, Pt
 
+from . import art
 from .look import FONTS, PALETTES, Look, width
 
 W, H = 13.333, 7.5
@@ -35,6 +36,7 @@ MOTIFS = {
     "diamonds": MSO_SHAPE.DIAMOND,
 }
 TITLE, SECTION, PLAIN = 0, 1, 2  # layouts
+PASTEL = ("1/0.82", "2/0.72", "3/0.76", "5/0.8", "4/0.8", "6/0.78")  # plates under drawings
 MORPH = (
     '<mc:AlternateContent xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" ' + NS + ">"
     '<mc:Choice xmlns:p159="http://schemas.microsoft.com/office/powerpoint/2015/09/main" Requires="p159">'
@@ -285,6 +287,58 @@ class Builder:
         inner = size * (0.4 if self.motif == MSO_SHAPE.DIAMOND else 0.5)
         self.icon(name, x + (size - inner) / 2, y + (size - inner) / 2, inner, role)
 
+    def drawing(self, text: str, x, y, size, name: str) -> bool:
+        """A picture the model drew (art.py), as one group of editable shapes."""
+        parts = art.shapes(text)
+        if not parts:
+            return False
+        page, unit = self.slide.shapes, size / art.SHEET
+        group = page.add_group_shape()
+        for n, part in enumerate(parts, 1):
+            x0, y0, x1, y1 = part.box()
+            x0, y0, x1, y1 = x0 - 0.25, y0 - 0.25, x1 + 0.25, y1 + 0.25  # a straight line has a size too
+            sp = group.shapes.add_shape(MSO_SHAPE.RECTANGLE, Inches(x + x0 * unit), Inches(y + y0 * unit), Inches((x1 - x0) * unit), Inches((y1 - y0) * unit))
+            sp.name = f"Part {n}"
+            sp.shadow.inherit = False
+            path = "".join(
+                f"<a:{ {'M': 'moveTo', 'L': 'lnTo', 'C': 'cubicBezTo'}[k]}>" + "".join(f'<a:pt x="{round((u - x0) * 100)}" y="{round((v - y0) * 100)}"/>' for u, v in pts)
+                + f"</a:{ {'M': 'moveTo', 'L': 'lnTo', 'C': 'cubicBezTo'}[k]}>" if pts else "<a:close/>"
+                for k, pts in part.steps
+            )
+            props = sp._element.spPr
+            props.replace(props.find(qn("a:prstGeom")), parse_xml(
+                f'<a:custGeom {NS}><a:avLst/><a:gdLst/><a:ahLst/><a:cxnLst/><a:rect l="0" t="0" r="r" b="b"/><a:pathLst>'
+                f'<a:path w="{round((x1 - x0) * 100)}" h="{round((y1 - y0) * 100)}"{"" if part.fill else " fill=" + chr(34) + "none" + chr(34)}>{path}</a:path></a:pathLst></a:custGeom>'
+            ))
+            for color, target in ((part.fill, sp.fill), (part.line, sp.line.fill)):
+                if color is None:
+                    target.background()
+                    continue
+                target.solid()
+                if color.startswith("a") and len(color) == 2:
+                    target.fore_color.theme_color = getattr(TC, f"ACCENT_{color[1]}")
+                else:
+                    target.fore_color.rgb = RGBColor.from_string(color)
+                if part.opacity < 0.98:
+                    for c in target._xPr.find(qn("a:solidFill")):
+                        c.append(parse_xml(f'<a:alpha {NS} val="{round(part.opacity * 100000)}"/>'))
+            if part.line:
+                sp.line.width = Pt(max(0.5, part.weight * unit * 72))
+                ln = props.find(qn("a:ln"))
+                ln.set("cap", "rnd")
+                ln.append(parse_xml(f"<a:round {NS}/>"))
+        group.name = name
+        group._element.nvGrpSpPr.cNvPr.set("descr", name)
+        return True
+
+    def picture(self, text: str, icon: str, cx, cy, size, fill: str, name: str) -> None:
+        """A drawing on a pastel plate of the deck's motif, or the icon when there is none."""
+        self.shape(self.motif, cx - size / 2, cy - size / 2, size, size, fill, "Plate", round_=size * 0.22)
+        inner = size * (0.56 if self.motif == MSO_SHAPE.DIAMOND else 0.78)
+        if not self.drawing(text, cx - inner / 2, cy - inner / 2, inner, name):
+            inner = size * (0.4 if self.motif == MSO_SHAPE.DIAMOND else 0.5)
+            self.icon(icon, cx - inner / 2, cy - inner / 2, inner, "1" if not self.look.dark else "page")
+
     def blob(self, tag: str, cx, cy, size, fill: str | None, *, line=None, weight=0.0, turn=0.0) -> None:
         """A large shape of the motif. The same name on the next slide makes
         PowerPoint's Morph move it there."""
@@ -343,7 +397,10 @@ class Builder:
         self.blob("two", 12.55, 0.95, 1.15, "2", turn=20)
         self.blob("three", 8.1, 1.25, 0.5, "3", turn=20)
         self.dots(11.7, 6.45, 5, 3, "ondeep2")
-        self.icon(s["icon"], 9.35, 2.55, 2.2, "on1", 9)
+        if art.shapes(s.get("art")):
+            self.picture(s["art"], s["icon"], 10.45, 3.65, 4.5, PASTEL[1], s["title"])
+        else:
+            self.icon(s["icon"], 9.35, 2.55, 2.2, "on1", 9)
         title, sub = self.slide.placeholders[0], self.slide.placeholders[1]
         title.text_frame.text = s["title"]
         size = self.look.fit([s["title"]], 6.7, 2.6, (54, 30), head=True, bold=self.strong, most=4)
@@ -656,6 +713,102 @@ class Builder:
             self.text(x, top + 0.36, tw, tall, item["title"], size, "text", f"Heading {k + 1}", head=True, bold=self.strong)
             if item.get("text"):
                 self.text(x, top + 0.48 + tall, tw, FLOOR - top - 0.48 - tall, item["text"], small, "muted", f"Text {k + 1}")
+
+    def do_poster(self, s: dict) -> None:
+        """One page that says it all: a large drawing, and a drawing for every step or idea."""
+        self.start(PLAIN, s)
+        self.slide._element.set("showMasterSp", "0")  # no deck name and number under the panel and the tip
+        items, steps, bold = s["items"][:6], s.get("steps", True), self.strong
+        side = 4.35
+        self.shape(MSO_SHAPE.RECTANGLE, 0, 0, side, H, "deep", "Panel")
+        # The panel: what it is about, and the large drawing.
+        y, room = 0.62, side - 0.55 - 0.4
+        if s.get("kicker"):
+            self.text(0.55, y, room, 0.28, s["kicker"].upper(), 12, "2", "Kicker", bold=True, space=120)
+            y += 0.42
+        title = self.slide.shapes.title
+        size = self.look.fit([s["title"]], room, 1.95, (36, 20), head=True, bold=bold, most=4)
+        tall = self.look.tall([s["title"]], room, size, head=True, bold=bold) + 0.05
+        title.left, title.top, title.width, title.height = Inches(0.55), Inches(y), Inches(room), Inches(tall)
+        title.text_frame.text = s["title"]
+        run = title.text_frame.paragraphs[0].runs[0]
+        run.font.size = Pt(size)
+        self.color(run.font.color, "ondeep")
+        self.slide.shapes._spTree.append(title._element)  # above the panel
+        y += tall + 0.15
+        if s.get("text"):
+            small = self.look.fit([s["text"]], room, 0.95, (16, 12))
+            tall = self.look.tall([s["text"]], room, small)
+            self.text(0.55, y, room, tall, s["text"], small, "ondeep2", "Subtitle")
+            y += tall + 0.2
+        hero = min(3.35, H - 0.45 - y)
+        cy = H - 0.45 - hero / 2
+        self.shape(MSO_SHAPE.OVAL, 0.42, cy - hero / 2 + 0.1, 0.34, 0.34, "3", "Dot")
+        self.shape(MSO_SHAPE.OVAL, side - 0.72, cy + hero / 2 - 0.45, 0.42, 0.42, "2", "Dot")
+        self.picture(s.get("art", ""), s["icon"], side / 2, cy, hero, PASTEL[1], s["title"])
+        # The steps: rows of three side by side, or three wide rows.
+        n, left, right = len(items), side + 0.5, W - 0.5
+        tip = s.get("panel")
+        if (wide := n <= 3):
+            rows, cols = n, 1
+        else:
+            rows, cols = 2, 2 if n == 4 else 3
+        spare = n == 5 and bool(tip)  # the tip takes the empty sixth place
+        floor = H - 0.45 - (0.8 if tip and not spare else 0)
+        gap = 0.3
+        w, h = (right - left - gap * (cols - 1)) / cols, (floor - 0.45 - gap * (rows - 1)) / rows
+        at = lambda k: (left + (k % cols) * (w + gap), 0.45 + (k // cols) * (h + gap))  # noqa: E731
+        heads, notes = [i["title"] for i in items], [i.get("text", "") for i in items]
+        plate = min(h - 0.3, 1.75) if wide else min(w * 0.72, 1.72)
+        tw = w - plate - 0.95 if wide else w - 0.4
+        size = self.look.fit(heads, tw, 0.8, (22 if wide else 18, 14), head=True, bold=bold, most=1)
+        if self.look.tall(heads, tw, size, head=True, bold=bold) > size * 1.3 / 72:  # not on one line: two
+            size = self.look.fit(heads, tw, 0.8, (20 if wide else 17, 11), head=True, bold=bold, most=2)
+        tall = self.look.tall(heads, tw, size, head=True, bold=bold)
+        if wide:
+            small = self.look.fit(notes, tw, h - tall - 0.45, (17, 10))
+        else:  # the words take what they need, the picture the rest
+            small = self.look.fit(notes, tw, h - tall - 0.58 - 1.35, (14, 10))
+            plate = max(0.9, min(plate, h - tall - 0.58 - self.look.tall(notes, tw, small)))
+        top = plate + 0.32
+        for k, item in enumerate(items):
+            x, y = at(k)
+            self.card(x, y, w, h, "soft", f"Card {k + 1}")
+            cx, cy = (x + 0.25 + plate / 2, y + h / 2) if wide else (x + w / 2, y + 0.2 + plate / 2)
+            self.picture(item.get("art", ""), item["icon"], cx, cy, plate, PASTEL[k % len(PASTEL)], item["title"])
+            if steps:
+                b = 0.46
+                bx, by = (x + 0.16, y + 0.16)
+                self.shape(MSO_SHAPE.OVAL, bx, by, b, b, "1", f"Number plate {k + 1}")
+                self.text(bx, by, b, b, str(k + 1), 15, "on1", f"Number {k + 1}", head=True, bold=bold, align="c", anchor="m")
+            own = self.look.tall([item["title"]], tw, size, head=True, bold=bold)
+            words = self.look.tall([item.get("text", "")], tw, small)
+            if wide:
+                tx, ty, align = x + plate + 0.6, y + max(0.15, (h - own - words - 0.08) / 2), "l"
+            else:
+                tx, ty, align = x + 0.2, y + top, "c"
+            self.text(tx, ty, tw, own, item["title"], size, "text", f"Heading {k + 1}", head=True, bold=bold, align=align)
+            if item.get("text"):
+                ty += (own if wide else tall) + 0.08
+                self.text(tx, ty, tw, min(words, y + h - ty), item["text"], small, "muted", f"Text {k + 1}", align=align)
+        if steps:  # small arrows from one step to the next
+            for k in range(n - 1):
+                (x, y), (x2, y2) = at(k), at(k + 1)
+                if y == y2:
+                    self.shape(MSO_SHAPE.CHEVRON, x + w + gap / 2 - 0.13, y + 0.2 + plate / 2 - 0.15, 0.26, 0.3, "2", f"Arrow {k + 1}")
+                elif cols == 1:
+                    self.shape(MSO_SHAPE.CHEVRON, x + 0.25 + plate / 2 - 0.13, y + h + gap / 2 - 0.15, 0.26, 0.3, "2", f"Arrow {k + 1}", turn=90)
+        if spare:
+            x, y = at(5)
+            self.card(x, y, w, h, "1", "Tip card")
+            self.icon("lightbulb", x + w / 2 - 0.3, y + 0.35, 0.6, "on1", 3)
+            size = self.look.fit([tip], w - 0.5, h - 1.45, (18, 11), most=7)
+            self.text(x + 0.25, y + 1.15, w - 0.5, h - 1.4, tip, size, "on1", "Tip", align="c", anchor="m")
+        elif tip:
+            self.card(left, H - 1.0, right - left, 0.55, "1", "Tip card")
+            self.icon("lightbulb", left + 0.2, H - 0.88, 0.31, "on1", 1.8)
+            size = self.look.fit([tip], right - left - 0.95, 0.5, (15, 10), most=1)
+            self.text(left + 0.68, H - 1.0, right - left - 0.9, 0.55, tip, size, "on1", "Tip", anchor="m")
 
     def do_compare(self, s: dict) -> None:
         self.titled(s)

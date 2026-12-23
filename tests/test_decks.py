@@ -11,7 +11,7 @@ import pytest
 
 pptx = pytest.importorskip("pptx")
 
-from freefall.decks import run, write  # noqa: E402
+from freefall.decks import art, run, write  # noqa: E402
 from freefall.decks.build import KINDS, Builder, icon_for, icons  # noqa: E402
 from freefall.decks.look import DARK, FONTS, PALETTES, Look, contrast, lines  # noqa: E402
 
@@ -32,6 +32,7 @@ RAW = [
     {"kind": "compare", "title": "Choice", "left": {"title": "Bare", "icon": "flame", "mark": "x", "items": ["Hot", "Dry"]}, "right": {"title": "Green", "icon": "leaf", "items": ["Cool", "Wet"]}},
     {"kind": "table", "title": "Types", "columns": ["Type", "Depth"], "rows": [["Sedum", "5 cm"], ["Garden", 30]]},
     {"kind": "quote", "title": "Start with the roof you have.", "text": "A gardener"},
+    {"kind": "poster", "kicker": "At home", "title": "Make a green roof", "text": "In four steps", "icon": "sprout", "draw": "a roof with grass", "colors": "green grass", "items": [I(draw="a roll of grass"), I(), I(), I()], "panel": "Start small"},
     {"kind": "closing", "title": "Let us begin", "text": "Next steps", "icon": "sprout", "items": [I(), I()]},
 ]
 
@@ -62,6 +63,78 @@ def test_requests_for_a_presentation(text):
 ])
 def test_other_requests_are_not(text):
     assert not write.makes(text)
+
+
+@pytest.mark.parametrize("text", [
+    "Create a slide about how to make a cup of tea.", "create one page slide on how to make a cup of coffee", "make a one page slide how to make coffee",
+    "open PowerPoint and make a slide about how to make a cup of coffee", "design a poster slide about making coffee", "make an infographic about bees",
+    "make a beautiful creative one page slide on how to make tea", "make a one page presentation about tea", "make a slide about 5 steps to make tea",
+])
+def test_requests_for_one_page(text):
+    assert write.makes(text) and write.asks(text) and write.single(text)
+
+
+@pytest.mark.parametrize("text", ["make 5 slides about tea", "make a presentation about coffee with one chart", "make a slide deck about a bee"])
+def test_a_deck_is_not_one_page(text):
+    assert write.makes(text) and not write.single(text)
+
+
+@pytest.mark.parametrize("text", [
+    "make a new slide", "create a blank slide", "make a new slide on the left", "add a slide about costs", "go to the next slide",
+    "make the slide title bigger", "make the slide colorful and more creative", "duplicate this slide",
+])
+def test_work_on_slides_that_are_there_is_no_new_page(text):
+    assert not write.makes(text)
+
+
+CUP = "<path d='M18 38h56v26a24 24 0 0 1-24 24h-8a24 24 0 0 1-24-24z' fill='#FFFFFF'/><circle cx='46' cy='38' r='20' fill='a2' opacity='.5'/><path d='M36 26c-5-6 5-8 0-16' fill='none' stroke='#A9B4C4' stroke-width='3'/><line x1='50' y1='5' x2='50' y2='20' stroke='red'/>"
+
+
+def test_a_drawing_becomes_bounded_shapes():
+    cup, disc, steam, line = art.shapes(CUP)
+    assert cup.fill == "FFFFFF" and disc.fill == "a2" and disc.opacity == 0.5 and steam.fill is None and steam.weight == 3 and line.line
+    assert cup.box() == pytest.approx((18, 38, 74, 88), abs=0.01)
+    assert [k for k, _ in cup.steps][:1] == ["M"] and cup.steps[-1][0] == "Z"
+    turned = art.shapes("<g transform='translate(10 0) rotate(90 50 50)'><rect x='0' y='40' width='80' height='20' rx='5' fill='#000'/></g>")[0]
+    assert turned.box() == pytest.approx((50, 0, 70, 80), abs=0.01)
+    far = art.shapes("<path d='M0 0L9000 0L50 90z' fill='#123456'/>")[0]
+    assert max(far.box()) <= 108
+    again = art.shapes("<path d='M10 10h50v50zl20 20h9z' fill='#123456'/>")[0]  # PowerPoint needs a move after a close
+    assert "ZL" not in "".join(k for k, _ in again.steps)
+
+
+@pytest.mark.parametrize("bad", [
+    None, 7, "", "a cup", "<text x='1' y='1'>hello there</text>", "<image href='file:///etc/passwd' width='90' height='90'/>", "<path d='M0 0L1e999 5'/>",
+    "<circle cx='50' cy='50' r='2' fill='#fff'/>", "<path d='M" + "1 1 " * 3000 + "'/>", "<!DOCTYPE x [<!ENTITY e SYSTEM 'file:///etc/passwd'>]><p>&e;</p>",
+])
+def test_no_drawing_from_anything_else(bad):
+    assert art.shapes(bad) == [] and art.clean(bad) == ""
+
+
+def poster(n, **more):
+    return {"kind": "poster", "title": "Make a good cup of tea at home", "text": "It takes five minutes", "icon": "coffee", "draw": "a cup", "colors": "white cup", "panel": "Warm the pot first",
+            "items": [I(title=f"Watch the water {k}", draw=f"picture {k}") for k in range(n)], **more}  # fmt: skip
+
+
+@pytest.mark.parametrize("n", [2, 3, 4, 5, 6])
+@pytest.mark.parametrize("steps", [True, False])
+def test_a_poster_holds_its_words_and_pictures(n, steps):
+    for font in FONTS:
+        for title in ("Pour", "Warm up the water slowly now"):
+            d = draft({"deck": "Tea", "font": font, "palette": "coral"}, poster(n, steps=steps)).deck()
+            for part in write.pictures(d["slides"][0]):
+                part["art"] = CUP
+            for item in d["slides"][0]["items"]:
+                item["title"], item["text"] = title, "Use fresh cold water and heat it until it just boils, then wait"
+            out = pptx.Presentation(BytesIO(Builder(d).bytes())).slides[0]
+            by = {s.name: s for s in out.shapes}
+            assert sum(s.shape_type == pptx.enum.shapes.MSO_SHAPE_TYPE.GROUP for s in out.shapes) == n + 1
+            assert ("Number 1" in by) is steps and out._element.get("showMasterSp") == "0"
+            for k in range(1, n + 1):
+                card, head, text = by[f"Card {k}"], by[f"Heading {k}"], by[f"Text {k}"]
+                size = text.text_frame.paragraphs[0].runs[0].font.size.pt
+                need = lines(text.text_frame.text, Look(font=font).fonts[1], size, text.width / 12700) * size * 1.22 * 12700
+                assert head.top + head.height <= text.top + 9000 and text.top + need <= card.top + card.height, (n, font, title, k)
 
 
 def test_a_story_about_slides_is_no_request():
@@ -122,12 +195,12 @@ def test_icons_by_name_and_by_word():
 
 def test_a_change_keeps_the_rest():
     old = deck()
-    d = draft({"deck": "Green roofs", "palette": "ocean"}, {"remove": 2}, {"slide": 3, "kind": "section", "title": "New", "icon": "sun"}, {"after": 16, "kind": "quote", "title": "Last"}, {"slide": 99, "kind": "quote", "title": "x"}, old=old)
+    d = draft({"deck": "Green roofs", "palette": "ocean"}, {"remove": 2}, {"slide": 3, "kind": "section", "title": "New", "icon": "sun"}, {"after": 17, "kind": "quote", "title": "Last"}, {"slide": 99, "kind": "quote", "title": "x"}, old=old)
     new = d.deck()
     assert new["palette"] == "ocean" and new["font"] == old["font"] and d.dropped == 1
     assert [s["title"] for s in new["slides"]] == ["Green roofs", "New", *[s["title"] for s in old["slides"][3:]], "Last"]
     assert draft(old=old).deck() is None
-    assert '"slide": 16' in write.outline(old)
+    assert '"slide": 17' in write.outline(old)
 
 
 def test_one_slide_alone_keeps_its_number():
@@ -216,6 +289,65 @@ def test_the_job_saves_opens_and_tells(tmp_path, monkeypatch):
         assert "The user says: make it green" in provider.asked[1].content and s.told[-1][0] == "done"
         again.last["at"] = time.time() - run.KEEP_S - 1
         assert again.wants("make it green") is None and again.wants("make the slides shorter") is None
+
+    asyncio.run(go())
+
+
+def test_the_illustrators_work_at_the_same_time(tmp_path, monkeypatch):
+    """Words by the chosen model, pictures by several quick ones at once; a failed one leaves its icon."""
+
+    async def go():
+        d, s, _, opened = make(tmp_path, monkeypatch, [])
+        s.cfg.provider = "claude-cli:claude-opus-5-6"
+        used, now, most = [], 0, 0
+
+        class Provider:
+            def __init__(self, spec):
+                used.append(spec)
+                self.spec = spec
+
+            async def stream(self, messages, images=(), max_tokens=0):
+                nonlocal now, most
+                if messages[0].content != write.ARTIST:
+                    assert write.ONE in messages[1].content or "The user says" in messages[1].content
+                    for line in answers.pop(0):
+                        yield json.dumps(line) + "\n"
+                    return
+                now, most = now + 1, max(most, now + 1)
+                try:
+                    await asyncio.sleep(0.03)
+                    asked = messages[1].content.split("Draw these:")[1].strip().split("\n")
+                    if "picture 5" in asked[-1]:
+                        raise RuntimeError("no luck")
+                    if "sonnet" in self.spec and "picture 0" in asked[0]:
+                        return  # draws nothing: the chosen model is asked
+                    for n in range(1, len(asked) + 1):
+                        yield json.dumps({"n": n, "art": CUP}) + "\n"
+                finally:
+                    now -= 1
+
+        monkeypatch.setattr(run, "get_provider", lambda spec, cfg: Provider(spec))
+        answers = [[{"deck": "Tea"}, poster(6), poster(3)]]
+        d.start("make a slide about tea", "new")
+        await d.job
+        page = d.last["deck"]["slides"]
+        assert len(page) == 1 and page[0]["art"] == CUP and most == 4 and s.told[-1][0] == "done" and "1 slide," in s.told[-1][1]
+        assert [bool(i.get("art")) for i in page[0]["items"]] == [True, True, False, True, True, False]
+        assert used[0] == "claude-cli:claude-opus-5-6" and used[1:5] == ["claude-cli:claude-sonnet-5-6"] * 4 and used[5:] == [used[0]] * 2
+        # A change: pictures to keep are neither written out nor drawn again.
+        old = write.outline(d.last["deck"])
+        assert "<path" not in old and '"draw": "keep"' in old
+        used.clear()
+        new = poster(6, draw="keep")
+        for k, item in enumerate(new["items"]):
+            item["draw"] = "a new picture" if k == 1 else "keep"
+        answers = [[{"slide": 1, **new}]]
+        d.start("make it colorful", "change")
+        await d.job
+        page = d.last["deck"]["slides"][0]
+        assert page["art"] == CUP and page["items"][0]["art"] == CUP and page["items"][1]["art"] == CUP and len(opened) == 2
+        # The writer, then the new picture and the two that failed before (one again with the chosen model).
+        assert len(used) == 5
 
     asyncio.run(go())
 
