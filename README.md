@@ -7,7 +7,6 @@ your own signed-in Claude Code.
 
 > **Private.** This is my own copy. It uses my Claude plan, which Anthropic allows
 > only for my own use, so do not make this repository public or share the app.
-> A version without that option is in the branch `public`.
 
 **Credit:** Buddy is built on [Freefall](https://github.com/walidboulanouar/freefall),
 an open-source Mac voice agent (MIT License, Copyright (c) 2026 Freefall contributors,
