@@ -10,7 +10,9 @@ stop() { printf '\nSTOPPED: %s\n' "$*"; exit 1; }
 
 say "Checking this Mac"
 [ "$(uname -m)" = arm64 ] || stop "Buddy needs a Mac with an Apple chip (M1 or later)."
-echo "Apple chip: ok"
+MAJOR="$(sw_vers -productVersion | cut -d. -f1)"
+[ "$MAJOR" -ge 14 ] 2>/dev/null || stop "Buddy needs macOS 14 or later; this Mac has $(sw_vers -productVersion). Update macOS first."
+echo "Apple chip, macOS $(sw_vers -productVersion): ok"
 
 # 1. The code goes to ~/freefall-personal/src, then this goes on from there.
 if [ "$HERE" != "$SRC" ]; then
