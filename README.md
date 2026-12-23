@@ -18,84 +18,61 @@ see [LICENSE](LICENSE)). Buddy is not made or supported by the Freefall authors.
 ## What you need
 
 - A Mac with an Apple chip (M1 or later), macOS 14 or later. 8 GB of memory is enough.
-- About 5 GB of free space (Apple's developer tools take about 2 GB).
+- About 5 GB of free space, and an internet connection.
 - A Claude Pro or Max plan.
-- About 20 minutes, mostly waiting for downloads.
+- About 30 minutes, mostly waiting for Apple's developer tools.
 
-## Install Buddy (first time, new Mac, or after deleting it)
+Everything else is in this repository, including the original Freefall 0.3.0 app that Buddy
+is built on (in `personal/base`, unchanged, checked against its official checksum).
 
-All commands go in **Terminal** (press Command + Space, type *Terminal*, press Return).
-Paste one command at a time and press Return.
+## Install Buddy (new Mac, or after deleting it)
 
-### 1. Apple's developer tools
+### 1. Download
 
-    xcode-select --install
+On github.com, signed in as **mpeyal**, open this repository, click the green **Code**
+button, then **Download ZIP** (about 180 MB).
 
-A window opens: click **Install** and wait until it says the software was installed.
-(If it says the tools are already installed, that's fine.)
+### 2. One command
 
-### 2. Claude Code, signed in
+Open **Terminal** (Command + Space, type *Terminal*, press Return), paste this line and
+press Return:
 
-    curl -fsSL https://claude.ai/install.sh | bash
+    cd ~/Downloads && { [ -d pcbuddy-main ] || ditto -x -k pcbuddy-main.zip .; } && sh pcbuddy-main/personal/setup.sh
 
-Then close Terminal, open it again, and run:
+It does everything, step by step, and says what it is doing:
 
-    claude
+- **Apple's developer tools:** if they are missing, a window opens: click **Install**.
+  The setup waits and goes on by itself.
+- **Claude Code:** installed with Anthropic's installer. When a browser page opens,
+  sign in with **your own** Claude account.
+- **Buddy:** puts the code in `~/freefall-personal`, unpacks Freefall 0.3.0, builds Buddy
+  (about 2 minutes), adds it to Applications, turns hands-free on, and starts it.
+  Claude is already chosen; there is no other sign-in.
 
-Sign in with **your own** Claude account in the browser window that opens. When Claude
-Code is ready, type `/exit` and press Return.
+If something goes wrong it stops and says what to do; then run the same line again.
+Afterwards you can delete `pcbuddy-main` and the ZIP from Downloads.
 
-### 3. Buddy's code
+### 3. Allow what macOS asks for
 
-1. On github.com, signed in as **mpeyal**, open this repository.
-2. Click the green **Code** button, then **Download ZIP**.
-3. In Terminal:
-
-       mkdir -p ~/freefall-personal
-       cd ~/Downloads && [ -d pcbuddy-main ] || ditto -x -k pcbuddy-main.zip .
-       mv ~/Downloads/pcbuddy-main ~/freefall-personal/src
-
-   (Safari unzips downloads by itself; the second line handles both cases.)
-
-### 4. Freefall 0.3.0, the base Buddy is built on
-
-1. Download **Freefall-macOS.dmg** (139 MB) from the v0.3.0 release:
-   https://github.com/walidboulanouar/freefall/releases/tag/v0.3.0
-2. Open it and drag **Freefall** into **Applications**.
-
-Use version **0.3.0**, not a newer one: Buddy's changes are made for that version.
-
-### 5. Build and start Buddy
-
-    sh ~/freefall-personal/src/personal/setup.sh
-
-It checks everything, builds Buddy (about 2 minutes), puts it in Applications and starts it.
-If something is missing it stops and says what to do; fix that and run the same command again.
-
-### 6. Allow what macOS asks for
-
-macOS asks for three permissions. Click **Allow**, or turn **Buddy** on in
-System Settings → Privacy & Security:
+Click **Allow**, or turn **Buddy** on in System Settings → Privacy & Security:
 
 - **Accessibility**: to click and type for you
 - **Screen & System Audio Recording**: to see the screen
 - **Microphone**: to hear you
 
 After turning on Screen Recording, macOS may ask to quit and reopen Buddy: say yes.
+On the first start, go through Buddy's short setup and click **Continue**.
 
-### 7. Claude is already chosen
+### 4. Try it
 
-Buddy starts on Claude, using the Claude Code login from step 2: no other sign-in.
-On the first start, go through the short setup and click **Continue**. Hands-free
-listening is already on.
+Say **"Hey Buddy, open Safari"**. The very first time, the speech model downloads by itself
+(about 240 MB), so the first answer takes a little longer.
 
-To use another model later: click Buddy's icon in the menu bar → **Settings** (gear) →
-**Models**.
+To use another model later: Buddy's icon in the menu bar → **Settings** (gear) → **Models**.
 
-### 8. Try it
+**To repair or rebuild** on a Mac where Buddy is already set up, run:
 
-Say **"Hey Buddy, open Safari"**. The first answer after starting takes a few seconds
-longer while the speech model loads; it downloads by itself the first time (about 240 MB).
+    sh ~/freefall-personal/src/personal/setup.sh
 
 ---
 
@@ -135,7 +112,7 @@ After changing Buddy, back it up to this repository with (or ask Claude Code to 
 a new upload key for this repository.)
 
 To keep Buddy's memory and learned shortcuts when moving to a new Mac, copy the folder
-`~/.freefall` from the old Mac to the new one before step 5.
+`~/.freefall` from the old Mac to the new one before step 2.
 
 ## If something goes wrong
 
@@ -144,8 +121,8 @@ To keep Buddy's memory and learned shortcuts when moving to a new Mac, copy the 
 | It doesn't hear "Hey Buddy" | Check System Settings → Privacy & Security → Microphone: Buddy on. Speak a bit closer; say "Hey Buddy" as one phrase. |
 | "Claude Code not found" or "signed out" | Run `claude` in Terminal and sign in, then in Settings → Models click **Check again**. |
 | It can see but can't click | Accessibility: turn Buddy off and on again in Privacy & Security. |
-| Setup says "Quit Buddy first" | Quit Buddy from its menu-bar icon, then run step 5 again. |
-| The build failed | The report is in `~/freefall-personal/build.log`. Run step 5 again; ask Claude Code to read the log if it fails twice. |
+| Setup says "already exists" | Buddy's folder is already on this Mac. To repair, run the repair command above instead. |
+| The build failed | The report is in `~/freefall-personal/build.log`. Run the setup again; ask Claude Code to read the log if it fails twice. |
 
 ## Removing Buddy
 

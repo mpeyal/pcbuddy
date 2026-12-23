@@ -1,54 +1,81 @@
 #!/bin/sh
-# Set up Buddy on this Mac in one go (first install, new Mac, or a repair).
-# Run it from the downloaded code:  sh ~/freefall-personal/src/personal/setup.sh
-# See README.md, "Install Buddy", for the steps before it.
+# Set up Buddy on a Mac with one command: first install, a new Mac, or a repair.
+# Everything it needs is in this repository, except Apple's developer tools and
+# Claude Code, which it installs from Apple and Anthropic. See README.md.
 set -u
-SRC="$(cd "$(dirname "$0")/.." && pwd)"; ROOT="$(dirname "$SRC")"; APP="$ROOT/Buddy.app"
+HERE="$(cd "$(dirname "$0")/.." && pwd)"              # the code this was run from
+ROOT="${BUDDY_ROOT:-$HOME/freefall-personal}"; SRC="$ROOT/src"; APP="$ROOT/Buddy.app"
 say() { printf '\n== %s\n' "$*"; }
 stop() { printf '\nSTOPPED: %s\n' "$*"; exit 1; }
 
 say "Checking this Mac"
 [ "$(uname -m)" = arm64 ] || stop "Buddy needs a Mac with an Apple chip (M1 or later)."
-[ "$(basename "$SRC")" = src ] || stop "The code folder must be called src, inside ~/freefall-personal. It is: $SRC"
-xcode-select -p >/dev/null 2>&1 && xcrun --find swift >/dev/null 2>&1 \
-  || stop "Apple's developer tools are missing. Run: xcode-select --install   then run this again."
-echo "Apple chip, developer tools: ok"
-if command -v claude >/dev/null 2>&1 || [ -x "$HOME/.local/bin/claude" ]; then echo "Claude Code: found"
-else echo "Claude Code: NOT found. Buddy installs anyway; install Claude Code and sign in before using it (README step 2)."; fi
+echo "Apple chip: ok"
 
+# 1. The code goes to ~/freefall-personal/src, then this goes on from there.
+if [ "$HERE" != "$SRC" ]; then
+  [ -e "$SRC" ] && stop "$SRC already exists. To set up from this download instead, rename that folder, then run this again."
+  mkdir -p "$ROOT" && ditto "$HERE" "$SRC" || stop "Could not copy the code to $SRC"
+  echo "Code copied to $SRC"
+  exec sh "$SRC/personal/setup.sh"
+fi
+# A browser marks downloaded files; macOS would then refuse the packages Buddy loads.
+xattr -dr com.apple.quarantine "$SRC" 2>/dev/null || true
+
+# 2. Apple's developer tools (to build the app).
+if ! { xcode-select -p >/dev/null 2>&1 && xcrun --find swift >/dev/null 2>&1; }; then
+  say "Installing Apple's developer tools"
+  xcode-select --install >/dev/null 2>&1 || true
+  echo "A window opened: click Install and wait. This setup goes on by itself when it is done (10 to 30 minutes)."
+  i=0
+  until xcode-select -p >/dev/null 2>&1 && xcrun --find swift >/dev/null 2>&1; do
+    sleep 15; i=$((i + 1)); [ $i -gt 240 ] && stop "The developer tools are still not installed. Run: xcode-select --install   then run this again."
+  done
+fi
+echo "Developer tools: ok"
+
+# 3. Claude Code, signed in with your own account (Buddy thinks through it).
+CLAUDE="$(command -v claude 2>/dev/null || true)"
+[ -z "$CLAUDE" ] && [ -x "$HOME/.local/bin/claude" ] && CLAUDE="$HOME/.local/bin/claude"
+if [ -z "$CLAUDE" ]; then
+  say "Installing Claude Code (Anthropic's installer)"
+  curl -fsSL https://claude.ai/install.sh | bash || stop "Claude Code did not install. Check the internet connection and run this again."
+  CLAUDE="$HOME/.local/bin/claude"; [ -x "$CLAUDE" ] || CLAUDE="$(command -v claude 2>/dev/null || true)"
+  [ -n "$CLAUDE" ] || stop "Claude Code installed, but it was not found. Open a new Terminal window and run this again."
+fi
+if ! "$CLAUDE" auth status --json 2>/dev/null | grep -q '"loggedIn": *true'; then
+  say "Sign in to Claude"
+  echo "A browser page opens: sign in with your own Claude account and allow it."
+  "$CLAUDE" auth login || stop "The sign-in did not finish. Run this again."
+fi
+echo "Claude Code: signed in"
+
+# 4. Freefall 0.3.0, the app Buddy is built on (saved in personal/base).
 if [ ! -d "$APP" ]; then
-  say "Copying Freefall 0.3.0 as Buddy's base"
-  BASE=""
-  for f in /Applications/Freefall.app /Volumes/*/Freefall.app; do [ -d "$f" ] && { BASE="$f"; break; }; done
-  [ -n "$BASE" ] || stop "Freefall.app not found. Download Freefall-macOS.dmg (v0.3.0), drag Freefall to Applications (README step 4), then run this again."
-  V="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$BASE/Contents/Info.plist" 2>/dev/null)"
-  [ "$V" = 0.3.0 ] || stop "Found Freefall $V at $BASE. Buddy is built on version 0.3.0: download that one (README step 4)."
-  ditto "$BASE" "$APP" || stop "Could not copy $BASE"
-  echo "Copied from $BASE"
+  say "Unpacking Freefall 0.3.0, Buddy's base"
+  T="$(mktemp -d)"; cat "$SRC"/personal/base/Freefall-macOS.dmg.part-* > "$T/f.dmg" || stop "The saved Freefall download is missing."
+  [ "$(shasum -a 256 "$T/f.dmg" | cut -d' ' -f1)" = "$(cat "$SRC/personal/base/SHA256")" ] || stop "The saved Freefall download is damaged. Download the code again."
+  mkdir "$T/mnt"; hdiutil attach -nobrowse -readonly -mountpoint "$T/mnt" "$T/f.dmg" >/dev/null || stop "Could not open the Freefall download."
+  ditto "$T/mnt/Freefall.app" "$APP"; ok=$?
+  hdiutil detach "$T/mnt" >/dev/null 2>&1; rm -rf "$T"
+  [ $ok = 0 ] || stop "Could not copy Freefall.app"
+  echo "Freefall $(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$APP/Contents/Info.plist") copied"
 fi
 
+# 5. Build Buddy.
 say "Building Buddy (about 2 minutes)"
-cp "$SRC/personal/build.sh" "$SRC/personal/quick.sh" "$ROOT/"
-chmod +x "$ROOT/build.sh" "$ROOT/quick.sh"
-if pgrep -f "$APP/Contents/MacOS/Freefall" >/dev/null; then
-  osascript -e 'quit app "Buddy"' >/dev/null 2>&1; sleep 3
-fi
+cp "$SRC/personal/build.sh" "$SRC/personal/quick.sh" "$ROOT/" && chmod +x "$ROOT/build.sh" "$ROOT/quick.sh"
+if pgrep -f "$APP/Contents/MacOS/Freefall" >/dev/null; then osascript -e 'quit app "Buddy"' >/dev/null 2>&1; sleep 3; fi
 "$ROOT/build.sh" > "$ROOT/build.log" 2>&1 || { tail -15 "$ROOT/build.log"; stop "The build failed. The full report is in $ROOT/build.log"; }
 codesign --verify --deep --strict "$APP" || stop "The built app's signature does not check out."
 echo "Built $APP"
 
+# 6. Applications, hands-free on, start.
 if [ "${BUDDY_NO_LINK:-}" != 1 ]; then
-  say "Putting Buddy in Applications"
   if [ -L /Applications/Buddy.app ] || [ ! -e /Applications/Buddy.app ]; then
-    ln -sfn "$APP" /Applications/Buddy.app && echo "/Applications/Buddy.app -> $APP"
+    ln -sfn "$APP" /Applications/Buddy.app && echo "In Applications: Buddy"
   else echo "Another Buddy.app is in Applications; left as it is. Open $APP instead."; fi
 fi
-
-mkdir -p "$HOME/.freefall"
-[ -f "$HOME/.freefall/handsfree" ] || printf on > "$HOME/.freefall/handsfree"
-
-if [ "${BUDDY_NO_OPEN:-}" != 1 ]; then
-  say "Starting Buddy"
-  open "$APP"
-fi
-say "Done. Next: allow what macOS asks for (README step 6). Buddy starts on Claude."
+mkdir -p "$HOME/.freefall"; [ -f "$HOME/.freefall/handsfree" ] || printf on > "$HOME/.freefall/handsfree"
+[ "${BUDDY_NO_OPEN:-}" = 1 ] || open "$APP"
+say "Done. Allow what macOS asks for (Accessibility, Screen Recording, Microphone), then say \"Hey Buddy\"."
