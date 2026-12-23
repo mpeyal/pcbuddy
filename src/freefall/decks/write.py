@@ -339,6 +339,7 @@ class Draft:
         self.slides: list[dict] = []
         self.edits: list[tuple[str, int, dict | None]] = []
         self.dropped = 0
+        self.begun = False  # the look is chosen
         self._text = ""
 
     def feed(self, text: str) -> list[dict]:
@@ -361,7 +362,7 @@ class Draft:
             self.dropped += 1
             return None
         if "deck" in raw:
-            self.look = style(raw, self.look)
+            self.look, self.begun = style(raw, self.look), True
             if self.old is not None:
                 self.edits.append(("look", 0, None))
             return None

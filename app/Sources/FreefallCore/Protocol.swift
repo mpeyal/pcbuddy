@@ -25,11 +25,18 @@ public enum EventType {
     public static let answerInsert = "answer.insert"
     /// The user cleared, dismissed or paused drawings, or one moved (docs/draw.md).
     public static let drawEvent = "draw.event"
+    public static let slidesResult = "slides.result"
     // brain -> client
     public static let liveState = "live.state"
     public static let liveTranscript = "live.transcript"
     public static let liveActivity = "live.activity"
     public static let axQuery = "ax.query"
+    /// A page made in PowerPoint while the user watches (LiveSlides.swift).
+    public static let slidesLive = "slides.live"
+    /// A long text typed in Word while the user watches (LivePages.swift).
+    public static let pagesLive = "pages.live"
+    /// A file typed in Google Docs or Google Slides while the user watches (LiveWeb.swift).
+    public static let webLive = "web.live"
     public static let sessionCreated = "session.created"
     public static let labelUpdated = "computer.label.updated"
     public static let commands = "computer.commands"
@@ -242,6 +249,87 @@ public struct LiveActivity: Codable, Equatable, Sendable {
     public var who: String  // user | agent
     public var active: Bool
     public var interrupted: Bool?
+}
+
+/// A place on the slide, in points from its corner: a text with its look, or a picture to come.
+public struct SlidesPlace: Codable, Equatable, Sendable {
+    public var x: Double
+    public var y: Double
+    public var w: Double
+    public var h: Double
+    public var helper: Int?
+    public var spot: Int?
+    public var text: String?
+    public var size: Double?
+    public var color: String?
+    public var font: String?
+    public var bold: Bool?
+    public var italic: Bool?
+    public var align: String?
+    public var anchor: String?
+    public var space: Double?
+    public var gap: Double?
+    public init(x: Double, y: Double, w: Double, h: Double, helper: Int? = nil, spot: Int? = nil, text: String? = nil) {
+        self.x = x
+        self.y = y
+        self.w = w
+        self.h = h
+        self.helper = helper
+        self.spot = spot
+        self.text = text
+    }
+}
+
+public struct SlidesLive: Codable, Equatable, Sendable {
+    public var query_id: String
+    public var op: String
+    public var path: String?
+    public var name: String?
+    public var slide: Int?
+    public var spot: Int?
+    public var items: [SlidesPlace]?
+    public var spots: [SlidesPlace]?
+}
+
+public struct PagesLive: Codable, Equatable, Sendable {
+    public var query_id: String
+    public var op: String
+    public var path: String?
+    public var name: String?
+    public var pages: Int?
+    public var spot: Int?
+    public var helper: Int?
+    public var text: String?
+}
+
+/// A text that stops at a block of this colour: this cursor types the rest there.
+public struct WebSpot: Codable, Equatable, Sendable {
+    public var writer: Int
+    public var color: String
+    public var text: String
+}
+
+public struct WebLive: Codable, Equatable, Sendable {
+    public var query_id: String
+    public var op: String
+    public var app: String?
+    public var path: String?
+    public var name: String?
+    public var page: Int?
+    public var spots: [WebSpot]?
+}
+
+public struct SlidesResult: Codable, Equatable, Sendable {
+    public var query_id: String
+    public var ok: Bool
+    public var error: String?
+    public var changed: Bool?
+    public init(query_id: String, ok: Bool, error: String? = nil, changed: Bool? = nil) {
+        self.query_id = query_id
+        self.ok = ok
+        self.error = error
+        self.changed = changed
+    }
 }
 
 public struct AXQuery: Codable, Equatable, Sendable {

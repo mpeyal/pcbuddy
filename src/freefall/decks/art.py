@@ -13,6 +13,7 @@ from dataclasses import dataclass
 from lxml import etree
 
 SHEET = 100.0
+EDGE = 8.0  # how far a drawing may reach over its sheet
 MOST_TEXT, MOST_SHAPES, MOST_STEPS = 6000, 40, 400
 _NUM = r"[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?"
 _TOKEN = re.compile(rf"([MmLlHhVvCcSsQqTtAaZz])|({_NUM})")
@@ -245,7 +246,7 @@ def shapes(text) -> list[Shape]:
                 continue
             steps = _steps(tag, el.attrib)
             a, b, c, d, e, f = here
-            put = lambda p: tuple(max(-8.0, min(SHEET + 8, v)) for v in (a * p[0] + c * p[1] + e, b * p[0] + d * p[1] + f))  # noqa: E731, B023
+            put = lambda p: tuple(max(-EDGE, min(SHEET + EDGE, v)) for v in (a * p[0] + c * p[1] + e, b * p[0] + d * p[1] + f))  # noqa: E731, B023
             steps = [(k, [put(p) for p in pts]) for k, pts in steps]
             if sum(len(pts) for _, pts in steps) < 2:
                 continue
@@ -270,3 +271,15 @@ def shapes(text) -> list[Shape]:
 def clean(text) -> str:
     """The drawing as kept in the deck's description, or "" when it draws nothing."""
     return " ".join(text.split()) if shapes(text) else ""
+
+
+def svg(text: str, colors: tuple[str, ...]) -> str:
+    """The drawing as a picture file, made from its shapes only. colors: what a1 to a6 are."""
+    rows = []
+    for s in shapes(text):
+        rgb = lambda c: "none" if c is None else "#" + (colors[int(c[1]) - 1] if len(c) == 2 else c)  # noqa: E731
+        d = "".join(k + " ".join(f"{x:.2f} {y:.2f}" for x, y in pts) for k, pts in s.steps)
+        see = f' opacity="{s.opacity:.2f}"' if s.opacity < 0.98 else ""
+        rows.append(f'<path d="{d}" fill="{rgb(s.fill)}" stroke="{rgb(s.line)}" stroke-width="{s.weight:.2f}" stroke-linecap="round" stroke-linejoin="round"{see}/>')
+    side = SHEET + 2 * EDGE
+    return f'<svg xmlns="http://www.w3.org/2000/svg" width="600" height="600" viewBox="{-EDGE:g} {-EDGE:g} {side:g} {side:g}">{"".join(rows)}</svg>'

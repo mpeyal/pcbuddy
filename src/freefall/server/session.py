@@ -34,6 +34,7 @@ from ..clock import SessionClock
 from ..decks import Decks
 from ..commands import MAX_TYPE_CHARS, quote
 from ..decide import Question, get_decider
+from ..papers import Papers
 from ..providers import get_provider
 from ..providers.base import Message
 from ..redact import error_text, redact
@@ -289,6 +290,7 @@ class Session:
         self.audio_overflow = False
         self.job = None
         self.decks = Decks(self)  # presentations, written while other tasks run
+        self.papers = Papers(self)  # and long texts
         self.ways = ways.Ways(getattr(cfg, "data_dir", "") or Path.home() / ".freefall")  # recipes of what worked
         self.learning: set[asyncio.Task] = set()
         # A Live `act` or `draw` batch holds the turn (live_turn). idle()
@@ -900,7 +902,7 @@ class Session:
                     await self.live_start(d.get("provider"), speak=d.get("speak") is True)
             case "live.stop":
                 await self.live_stop()
-            case "ax.result":
+            case "ax.result" | "slides.result":
                 self.resolve(d["query_id"], d)
             case "ax.elements":
                 # Only from a client bound to one target app: its tables hold
@@ -1203,9 +1205,10 @@ class Session:
             and sys.platform == "darwin"
             and (mode or self.mode) not in ("guide", "dry-run")
             and not scripted(self.cfg.provider)
-            and (kind := self.decks.wants(text)) is not None
         ):
-            return self.decks.start(text, kind, user=user)
+            for side in (self.decks, self.papers):
+                if (kind := side.wants(text)) is not None:
+                    return side.start(text, kind, user=user)
         # A scripted planner (fake:demo and friends) replays fixed clicks and
         # keys without looking at the screen: never let them reach a real app.
         if scripted(provider or self.cfg.provider) and not self.scripted_ok(mode or self.mode):
@@ -1322,6 +1325,8 @@ class Session:
             await self.label("Thinking")
             if self.decks.busy:
                 b.hints.append("A presentation is being written in the background by another part of you. Leave it alone.")
+            if self.papers.busy:
+                b.hints.append("A long text is being written in Word in the background by another part of you. Leave it alone.")
             way = self.way_for(t, b) if routine is None else None
             async with asyncio.timeout(self.cfg.max_seconds):
                 await self.fresh(allow_held=True)
@@ -1782,7 +1787,7 @@ class Session:
         return self.job
 
     async def stop(self, notify=True, decks=True):
-        """decks=False: slides being written in the background go on."""
+        """decks=False: slides and texts being written in the background go on."""
         self.stopping = True
         try:
             cancelled = []
@@ -1794,7 +1799,7 @@ class Session:
                 # Live `task stop` tool runs this and must finish it).
                 tools = self.live.cancel_tools()
             self.fresh_after = self.clock.now()
-            for job in (self.transcription, self.job, self.decks.job if decks else None):
+            for job in (self.transcription, self.job, *((self.decks.job, self.papers.job) if decks else ())):
                 if job and not job.done() and job != asyncio.current_task():
                     job.cancel()
                     cancelled.append(job)

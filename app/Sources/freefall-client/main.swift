@@ -66,6 +66,7 @@ usage: freefall-client <command> [options]
   elements      print the element table the client sends; act on it by id
   overlay-demo  show the overlay states (companion, bubble, pill, ink)
   draw-shots    render every drawing over FixtureApp offscreen (PNG files)
+  slides-live   make a page in PowerPoint from JSON lines (for trying it)
   doctor       check permissions and displays
   update       check, download, install or roll back an update
 """
@@ -127,6 +128,8 @@ case "overlay-demo":
     OverlayDemo.run(args)
 case "draw-shots":
     DrawShotsCommand.run(args)
+case "slides-live":
+    SlidesLiveCommand.run()
 case "update":
     UpdateCommand.run(args)
 case "-h", "--help", "help":

@@ -169,6 +169,9 @@ public final class ClientSession {
     public var inputUnfinished: Bool { inFlight != nil || !queue.isEmpty || !executor.held.isEmpty }
     let work = DispatchQueue(label: "freefall.exec")
     let axWork = DispatchQueue(label: "freefall.ax")
+    let slides = LiveSlides()
+    let pages = LivePages()
+    let web = LiveWeb()
     public private(set) var live: LiveState?
     /// Whether the app's microphone is capturing right now (push to talk
     /// held, or Live on). The app owns the microphone, so it answers; nil
@@ -264,6 +267,9 @@ public final class ClientSession {
         var c = Freefall.capabilities
         if overlay != nil {
             c.append("draw")
+            c.append("slides")
+            c.append("pages")
+            c.append("web")
             if config.drawingsVisible && config.captureMode == .screen && !config.isPrivate { c.append("draw.visible") }
         }
         return c
@@ -324,6 +330,9 @@ public final class ClientSession {
         connection.onOpen = nil
         connection.onClose = nil
         halt(nack: nil)
+        slides.stop()
+        pages.stop()
+        web.stop()
         appObservers.forEach { NSWorkspace.shared.notificationCenter.removeObserver($0) }
         appObservers.removeAll()
         capturing = true  // no more retries
@@ -968,6 +977,27 @@ public final class ClientSession {
             }
         case EventType.axQuery:
             if let q = try? env.payload(AXQuery.self) { answerAX(q) }
+        case EventType.slidesLive:
+            if let m = try? env.payload(SlidesLive.self) {
+                slides.run(m) { [weak self] r in
+                    if let e = r.error { self?.events.log("slides \(m.op): \(e)") }
+                    self?.send(EventType.slidesResult, r)
+                }
+            }
+        case EventType.pagesLive:
+            if let m = try? env.payload(PagesLive.self) {
+                pages.run(m) { [weak self] r in
+                    if let e = r.error { self?.events.log("pages \(m.op): \(e)") }
+                    self?.send(EventType.slidesResult, r)
+                }
+            }
+        case EventType.webLive:
+            if let m = try? env.payload(WebLive.self) {
+                web.run(m) { [weak self] r in
+                    if let e = r.error { self?.events.log("web \(m.op): \(e)") }
+                    self?.send(EventType.slidesResult, r)
+                }
+            }
         case EventType.liveState:
             if let l = try? env.payload(LiveState.self) {
                 live = l.on ? l : nil
@@ -1391,6 +1421,9 @@ public final class ClientSession {
         if scope == .escape {
             voice.flush()
             escapePressed()
+            slides.stop()
+            pages.stop()
+            web.stop()
         }
         inFlight = nil
         busy = false

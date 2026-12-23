@@ -74,6 +74,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             u?.menuAction()
         }
         updates = u
+        NotificationCenter.default.addObserver(forName: LiveWork.began, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated {  // the work is to be watched: the command box is in the way
+                self?.popover.performClose(nil)
+                self?.commandPanel?.close()
+            }
+        }
         installMenu()
         u.start()
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)

@@ -70,8 +70,10 @@ def icon_for(name) -> str:
 
 
 class Builder:
-    def __init__(self, deck: dict):
-        self.deck = deck
+    def __init__(self, deck: dict, waiting: bool = False):
+        """waiting: leave the place of a picture that is still being drawn empty."""
+        self.deck, self.waiting = deck, waiting
+        self.spots: list[dict] = []  # where the pictures of posters are, in points
         self.look = Look(deck["palette"], deck["font"], deck.get("google", False))
         self.motif = MOTIFS[deck["motif"]]
         self.prs = Presentation()
@@ -331,10 +333,13 @@ class Builder:
         group._element.nvGrpSpPr.cNvPr.set("descr", name)
         return True
 
-    def picture(self, text: str, icon: str, cx, cy, size, fill: str, name: str) -> None:
+    def picture(self, text: str, icon: str, cx, cy, size, fill: str, name: str, wanted: str = "") -> None:
         """A drawing on a pastel plate of the deck's motif, or the icon when there is none."""
         self.shape(self.motif, cx - size / 2, cy - size / 2, size, size, fill, "Plate", round_=size * 0.22)
         inner = size * (0.56 if self.motif == MSO_SHAPE.DIAMOND else 0.78)
+        self.spots.append({k: round(v * 72, 2) for k, v in zip("xywh", (cx - inner / 2, cy - inner / 2, inner, inner))})
+        if self.waiting and wanted and not text:
+            return
         if not self.drawing(text, cx - inner / 2, cy - inner / 2, inner, name):
             inner = size * (0.4 if self.motif == MSO_SHAPE.DIAMOND else 0.5)
             self.icon(icon, cx - inner / 2, cy - inner / 2, inner, "1" if not self.look.dark else "page")
@@ -397,8 +402,8 @@ class Builder:
         self.blob("two", 12.55, 0.95, 1.15, "2", turn=20)
         self.blob("three", 8.1, 1.25, 0.5, "3", turn=20)
         self.dots(11.7, 6.45, 5, 3, "ondeep2")
-        if art.shapes(s.get("art")):
-            self.picture(s["art"], s["icon"], 10.45, 3.65, 4.5, PASTEL[1], s["title"])
+        if art.shapes(s.get("art")) or (self.waiting and s.get("draw")):
+            self.picture(s.get("art", ""), s["icon"], 10.45, 3.65, 4.5, PASTEL[1], s["title"], s.get("draw", ""))
         else:
             self.icon(s["icon"], 9.35, 2.55, 2.2, "on1", 9)
         title, sub = self.slide.placeholders[0], self.slide.placeholders[1]
@@ -745,7 +750,7 @@ class Builder:
         cy = H - 0.45 - hero / 2
         self.shape(MSO_SHAPE.OVAL, 0.42, cy - hero / 2 + 0.1, 0.34, 0.34, "3", "Dot")
         self.shape(MSO_SHAPE.OVAL, side - 0.72, cy + hero / 2 - 0.45, 0.42, 0.42, "2", "Dot")
-        self.picture(s.get("art", ""), s["icon"], side / 2, cy, hero, PASTEL[1], s["title"])
+        self.picture(s.get("art", ""), s["icon"], side / 2, cy, hero, PASTEL[1], s["title"], s.get("draw", ""))
         # The steps: rows of three side by side, or three wide rows.
         n, left, right = len(items), side + 0.5, W - 0.5
         tip = s.get("panel")
@@ -775,7 +780,7 @@ class Builder:
             x, y = at(k)
             self.card(x, y, w, h, "soft", f"Card {k + 1}")
             cx, cy = (x + 0.25 + plate / 2, y + h / 2) if wide else (x + w / 2, y + 0.2 + plate / 2)
-            self.picture(item.get("art", ""), item["icon"], cx, cy, plate, PASTEL[k % len(PASTEL)], item["title"])
+            self.picture(item.get("art", ""), item["icon"], cx, cy, plate, PASTEL[k % len(PASTEL)], item["title"], item.get("draw", ""))
             if steps:
                 b = 0.46
                 bx, by = (x + 0.16, y + 0.16)

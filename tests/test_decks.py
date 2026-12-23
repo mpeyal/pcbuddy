@@ -410,7 +410,7 @@ def test_taking_the_mouse_does_not_end_the_slides(scope, goes_on):
         s.clock, s.current = SimpleNamespace(now=lambda: 0.0), None
         s.transcription = None
         s.job, writing = asyncio.create_task(asyncio.sleep(9)), asyncio.create_task(asyncio.sleep(9))
-        s.decks = SimpleNamespace(job=writing)
+        s.decks, s.papers = SimpleNamespace(job=writing), SimpleNamespace(job=None)
         await s.receive(json.dumps({"type": "computer.input.nack", "data": {"scope": scope, "cmd_ids": [], "released": []}}))
         assert s.job.cancelled() and writing.done() is not goes_on
         writing.cancel()

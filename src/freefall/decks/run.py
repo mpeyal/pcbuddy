@@ -15,7 +15,8 @@ from pathlib import Path
 from ..providers import get_provider
 from ..providers.base import Message
 from ..redact import error_text
-from . import write
+from . import google, write
+from .live import Live
 
 WRITE_S = 300.0  # the most time for one deck
 OPEN_WAIT_S = 60.0  # do not pull a window in front of a running task
@@ -30,8 +31,8 @@ APPS = ("Microsoft PowerPoint", "Keynote")
 _SCREEN = re.compile(r"\b(?:this|the|current|my) (?:page|screen|article|document|paper|website|email|text|table|chart|file|window|tab)\b|\bon (?:the|my) screen\b|\bwhat (?:i see|you see)\b", re.I)
 
 
-# There is no way into Google Slides without the user's own sign-in, so the
-# finished file goes in through their browser.
+# When Buddy cannot type the slides in Google Slides itself (google.py): a task for
+# the browser, with the finished file.
 GOOGLE = (
     "Put the presentation {path} into Google Slides: open https://drive.google.com/drive/my-drive in the browser, "
     "press New, then File upload; in the file window press cmd+shift+g, type the path, press Return and then Open. "
@@ -57,6 +58,30 @@ async def show(path: Path) -> str | None:
     return None
 
 
+async def keep(data: bytes, name: str, ending: str, folders: tuple[Path, ...]) -> Path | None:
+    """Save a finished file for the user, never over an older one."""
+
+    def store(folder: Path) -> Path:
+        folder.mkdir(exist_ok=True)
+        for n in range(1, 200):
+            path = folder / (f"{name}.{ending}" if n == 1 else f"{name} {n}.{ending}")
+            try:
+                with open(path, "xb") as f:
+                    f.write(data)
+                return path
+            except FileExistsError:
+                continue
+        raise OSError("too many files with this name")
+
+    for folder in folders:
+        try:  # macOS may be asking the user about this folder: use the next one then
+            async with asyncio.timeout(20):
+                return await asyncio.to_thread(store, folder)
+        except (OSError, TimeoutError):
+            continue
+    return None
+
+
 class Decks:
     def __init__(self, session, folders: tuple[Path, ...] | None = None, opener=show):
         self.s = session
@@ -66,6 +91,8 @@ class Decks:
         self._upload = ""
         self.hands = asyncio.Semaphore(ARTISTS)
         self.drawn = ""  # the picture finished last
+        self.live: Live | None = None  # the slides as they are made in PowerPoint
+        self.unseen = False  # this time the finished file just opens
         self.last: dict | None = None  # {"deck", "path", "at"}: the deck made last
 
     @property
@@ -145,9 +172,12 @@ class Decks:
             while s.turn_busy() and time.monotonic() < until:
                 await asyncio.sleep(0.1)
             await self.label("Opening the slides")
-            if deck["google"] and not s.turn_busy():
-                self._upload = GOOGLE.format(path=path, name=path.name)
+            if self.live is not None and await self.live.finish(path):
+                app = APPS[0]
+            elif deck["google"] and not s.turn_busy():
                 app = "Google Slides"
+                if not await self._google(path):
+                    self._upload = GOOGLE.format(path=path, name=path.name)
             else:
                 app = await self.opener(path)
             words = self._summary(deck, path, kind, app)
@@ -164,6 +194,10 @@ class Decks:
             words = str(exc)
         except Exception as exc:
             words = f"The slides failed: {error_text(exc)}"[:300]
+        finally:
+            if self.live is not None:  # stopped or failed: no cursor stays behind
+                await self.live.stop()
+                self.live = None
         s.tasks.note(words, t.id)
         if status != "done":
             s.stopped.add(t.id)
@@ -195,19 +229,24 @@ class Decks:
         if hasattr(provider, "turn_timeout_s"):
             provider.turn_timeout_s = WRITE_S
         await self.label("Changing the slides" if old else "Planning the slide" if one else "Planning the slides")
-        done, began, self.drawn = 0, time.monotonic(), ""
+        done, began, self.drawn, self.unseen = 0, time.monotonic(), "", False
         messages = [Message("system", write.system(icons())), Message("user", ask)]
         art: list[asyncio.Task] = []
         try:
             async for delta in provider.stream(messages, images=images, max_tokens=12000):
-                for slide in draft.feed(delta):
+                ready = draft.feed(delta)
+                if draft.begun and old is None:
+                    self._go_live(draft, text)
+                for slide in ready:
                     done += 1
                     if done == 1:
                         log(f"first slide after {time.monotonic() - began:.1f} s")
                     await self.label(f"Slide {done}: {slide['title']}")
-                    self._draw(slide, art)
+                    self._draw(slide, art, draft, text)
             for slide in draft.end():
-                self._draw(slide, art)
+                self._draw(slide, art, draft, text)
+            if self.live is not None:
+                self.live.written()
             if art:
                 await self._drawings(art)
         finally:  # stopped or failed: no illustrator works on
@@ -221,14 +260,39 @@ class Decks:
 
     # Pictures: several illustrators at once, while the slides are written.
 
-    def _draw(self, slide: dict, art: list[asyncio.Task]) -> None:
+    def _draw(self, slide: dict, art: list[asyncio.Task], draft: write.Draft, ask: str) -> None:
         parts = write.pictures(slide)
-        if not parts:
-            return
+        shares = self._shares(slide, parts)
+        self._show(slide, shares, draft, ask)
+        art += [asyncio.create_task(self._artist(slide, share)) for share in shares]
+
+    def _shares(self, slide: dict, parts: list[dict]) -> list[list[dict]]:
+        """Who draws what: the large picture is one's own work."""
         hero, rest = [p for p in parts if p is slide], [p for p in parts if p is not slide]
         hands = min(ARTISTS - bool(hero), len(rest))
-        for share in ([hero] if hero else []) + [rest[k::hands] for k in range(hands)]:
-            art.append(asyncio.create_task(self._artist(slide, share)))
+        return ([hero] if hero else []) + [rest[k::hands] for k in range(hands)]
+
+    def _show(self, slide: dict, shares: list[list[dict]], draft: write.Draft, ask: str) -> None:
+        """This slide is written: the user can watch it being filled."""
+        deck = draft.deck()
+        if deck is None or draft.old and (len(deck["slides"]) != 1 or not shares):
+            return  # a change that is ready at once, or in slides that are all there
+        n = next((n for n, s in enumerate(deck["slides"]) if s is slide), None)
+        if n is not None:
+            self._go_live(draft, ask)
+            if self.live is not None:
+                self.live.slide(deck, n, {id(p): h for h, share in enumerate(shares) for p in share})
+
+    def _go_live(self, draft: write.Draft, ask: str) -> None:
+        """Open a presentation where the user can watch, unless another task has the screen."""
+        s, folder = self.s, self._store()
+        if self.live is not None or self.unseen or folder is None or "slides" not in getattr(s, "capabilities", ()):
+            return
+        if s.turn_busy() or write.google(ask) or (draft.old or {}).get("google"):
+            self.unseen = True  # not from the middle either
+            return
+        self.live = Live(s, draft.look, folder.parent / "live")
+        self.live.start()
 
     async def _artist(self, slide: dict, parts: list[dict]) -> None:
         spec = self.s.cfg.provider
@@ -244,6 +308,8 @@ class Decks:
         def take(line: str) -> None:
             if part := write.drawn(line, parts):
                 self.drawn = part["title"]
+                if self.live is not None:
+                    self.live.picture(part)
 
         try:
             async with asyncio.timeout(DRAW_S):
@@ -272,30 +338,25 @@ class Decks:
         await self.label("Drawing the slides")
         data = await asyncio.to_thread(lambda: Builder(deck).bytes())
         name = write.file_name(deck["title"])
+        path = await keep(data, name, "pptx", self.folders)
+        if path is None:
+            raise DeckError("I could not save the slides: macOS did not allow it")
+        return path
 
-        def store(folder: Path) -> Path:
-            folder.mkdir(exist_ok=True)
-            for n in range(1, 200):
-                path = folder / (f"{name}.pptx" if n == 1 else f"{name} {n}.pptx")
-                try:
-                    with open(path, "xb") as f:  # never over an older file
-                        f.write(data)
-                    return path
-                except FileExistsError:
-                    continue
-            raise OSError("too many files with this name")
-
-        for folder in self.folders:
-            try:  # macOS may be asking the user about this folder: use the next one then
-                async with asyncio.timeout(20):
-                    return await asyncio.to_thread(store, folder)
-            except (OSError, TimeoutError):
-                continue
-        raise DeckError("I could not save the slides: macOS did not allow it")
+    async def _google(self, path: Path) -> bool:
+        """The slides typed in Google Slides, or at least there. False: a task has to do it."""
+        folder = self._store()
+        if folder is None or not google.ready(self.s):
+            return False
+        whole = await asyncio.to_thread(path.read_bytes)
+        begun, pages = await asyncio.to_thread(google.slides, whole)
+        return await google.Typist(self.s, folder.parent / "live").play("slides", path.name, whole, begun, pages, self.label)
 
     def _summary(self, deck: dict, path: Path, kind: str, app: str | None) -> str:
         n = len(deck["slides"])
         what = f"{'New version' if kind == 'change' else 'Your slide' if n == 1 else 'Your presentation'}: {n} slide{'s' if n != 1 else ''}, saved as {path.name} in {path.parent.name}"
+        if app == "Google Slides" and not self._upload:
+            what += " and open in Google Slides"
         examples = [str(i) for i, s in enumerate(deck["slides"], 1) if "example data" in s.get("source", "").lower()]
         if examples:
             what += f". The numbers on slide {' and '.join(examples)} are examples, please replace them"

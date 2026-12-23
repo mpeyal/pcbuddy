@@ -96,6 +96,27 @@ Things it does at once, without waiting for Claude:
 Anything else goes to Claude, for example "write a paragraph about solar energy in Word",
 "make a presentation about my research", or "play a slideshow of my Pictures folder".
 
+In PowerPoint you can watch your slides being made: the presentation opens after a few
+seconds, four coloured cursors type the words of every slide, each drawing appears when it
+is done, and then the finished file takes its place. A one-page slide ("make a slide about
+how to make a cup of coffee") gets drawn pictures for every step. macOS asks once whether
+Buddy may control PowerPoint; without that, or when anything goes wrong, the finished file
+just opens.
+
+**Long texts:** "write a 1000 word essay about rainbows, with the important equations". Buddy
+plans the parts, then four writers work at the same time, each on a part of its own. You
+watch them type in Word with four coloured cursors; equations are real Word equations. The
+finished file is saved in Downloads. A text for another place ("in my notes", "here") is
+typed the usual way. Buddy does not make up sources: where one belongs it
+writes [add source].
+
+**Google Docs and Google Slides:** "make a Google Slides presentation about tea" or "write an
+essay about rivers in Google Docs". When the file is finished, Buddy puts it into Google with
+Firefox, where you are signed in, and four coloured cursors type the texts there. This uses
+your real mouse and takes about a minute for seven slides, and about a minute for 650 words;
+when you move the mouse, Buddy waits until you are done. If the typing does not work, the
+complete file goes in instead. There is always a copy in Downloads.
+
 **Good to know:** Buddy can't work while the Mac is locked or asleep. It never answers
 macOS permission boxes or types passwords; those are yours.
 

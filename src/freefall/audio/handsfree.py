@@ -258,6 +258,11 @@ async def _mac_mic(filtered: bool) -> AsyncIterator[bytes]:
         engine.stop()
 
 
+def _sides(session) -> list:
+    """What is written next to other tasks: slides and long texts."""
+    return [side for name in ("decks", "papers") if (side := getattr(session, name, None))]
+
+
 class HandsFree:
     """One app session's hands-free listener."""
 
@@ -650,7 +655,7 @@ class HandsFree:
             self.queue.clear()
             self.armed_until = 0.0
             self.drop_held()
-            if s.turn_busy() or (decks := getattr(s, "decks", None)) and decks.busy:
+            if s.turn_busy() or any(side.busy for side in _sides(s)):
                 await s.stop()
                 self.sound("Pop")
             elif self.awake and time.monotonic() - self.ended < STOPPED_S:
@@ -707,7 +712,7 @@ class HandsFree:
             clear = not self.others_heard or (after_own and self.others_heard == "own")
             if self.awake and setting(self.cfg) == "on" and clear:
                 request = command(text, following=started < self.follow_until or s.turn_busy())
-                if request is None and (decks := getattr(s, "decks", None)) and decks.asked(text):
+                if request is None and any(side.asked(text) for side in _sides(s)):
                     request = text.strip()
             if request is None:
                 self.ignored("not a command" if clear else f"sound from {sounds.last_other or 'another app'}" if self.others_heard == "other" else "it was speaking itself")

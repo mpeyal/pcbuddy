@@ -23,7 +23,7 @@
   },
   "x-modes": ["dry-run", "background", "drive", "guide"],
   "x-default-mode": "dry-run",
-  "x-capabilities": ["ax.query", "ax.elements", "live", "voice.out", "draw", "draw.visible", "routines"],
+  "x-capabilities": ["ax.query", "ax.elements", "live", "voice.out", "draw", "draw.visible", "routines", "slides", "pages", "web"],
   "x-client-errors": ["stale_target", "no_frame_mapping", "no_target_app", "off_target_window", "off_target_element", "element_disabled", "background_focus", "bad_command", "draw_limit", "draw_secure_field", "draw_paused"],
   "x-observed-via": ["ax-press", "ax-focus", "ax-insert", "ax-value", "ax-confirm", "pid-events", "hid-events", "dry-run", "noop", "overlay"],
   "x-draw": {
@@ -73,10 +73,10 @@
         "type": {"enum": [
           "session.create", "input.text.append", "input.audio.end", "computer.command.results", "computer.input.nack",
           "task.activate", "task.dismiss", "task.finish", "confirm.reply", "client.state", "media.frame.meta",
-          "live.start", "live.stop", "ax.result", "ax.elements", "memory.set", "answer.insert", "draw.event", "routines.set",
+          "live.start", "live.stop", "ax.result", "ax.elements", "memory.set", "answer.insert", "draw.event", "routines.set", "slides.result",
           "session.created", "computer.label.updated", "computer.commands", "computer.safety.started",
           "computer.safety.finished", "confirm.request", "ink.draw", "say", "handsfree.heard", "task.updated", "clock.report", "error",
-          "live.state", "live.transcript", "live.activity", "ax.query"
+          "live.state", "live.transcript", "live.activity", "ax.query", "slides.live", "pages.live", "web.live"
         ]},
         "id": {"type": "string", "minLength": 1, "maxLength": 128},
         "session": {"type": ["string", "null"], "maxLength": 128},
@@ -101,6 +101,7 @@
         {"if": {"properties": {"type": {"const": "routines.set"}}}, "then": {"properties": {"data": {"$ref": "#/$defs/RoutinesSet"}}}},
         {"if": {"properties": {"type": {"const": "answer.insert"}}}, "then": {"properties": {"data": {"$ref": "#/$defs/AnswerInsert"}}}},
         {"if": {"properties": {"type": {"const": "draw.event"}}}, "then": {"properties": {"data": {"$ref": "#/$defs/DrawEvent"}}}},
+        {"if": {"properties": {"type": {"const": "slides.result"}}}, "then": {"properties": {"data": {"$ref": "#/$defs/SlidesResult"}}}},
         {"if": {"properties": {"type": {"const": "session.created"}}}, "then": {"$ref": "#/$defs/BrainEnvelope", "properties": {"data": {"$ref": "#/$defs/SessionCreated"}}}},
         {"if": {"properties": {"type": {"const": "computer.label.updated"}}}, "then": {"$ref": "#/$defs/BrainEnvelope", "properties": {"data": {"$ref": "#/$defs/LabelUpdated"}}}},
         {"if": {"properties": {"type": {"const": "computer.commands"}}}, "then": {"$ref": "#/$defs/BrainEnvelope", "properties": {"data": {"$ref": "#/$defs/Commands"}}}},
@@ -115,7 +116,10 @@
         {"if": {"properties": {"type": {"const": "live.state"}}}, "then": {"$ref": "#/$defs/BrainEnvelope", "properties": {"data": {"$ref": "#/$defs/LiveState"}}}},
         {"if": {"properties": {"type": {"const": "live.transcript"}}}, "then": {"$ref": "#/$defs/BrainEnvelope", "properties": {"data": {"$ref": "#/$defs/LiveTranscript"}}}},
         {"if": {"properties": {"type": {"const": "live.activity"}}}, "then": {"$ref": "#/$defs/BrainEnvelope", "properties": {"data": {"$ref": "#/$defs/LiveActivity"}}}},
-        {"if": {"properties": {"type": {"const": "ax.query"}}}, "then": {"$ref": "#/$defs/BrainEnvelope", "properties": {"data": {"$ref": "#/$defs/AXQuery"}}}}
+        {"if": {"properties": {"type": {"const": "ax.query"}}}, "then": {"$ref": "#/$defs/BrainEnvelope", "properties": {"data": {"$ref": "#/$defs/AXQuery"}}}},
+        {"if": {"properties": {"type": {"const": "slides.live"}}}, "then": {"$ref": "#/$defs/BrainEnvelope", "properties": {"data": {"$ref": "#/$defs/SlidesLive"}}}},
+        {"if": {"properties": {"type": {"const": "pages.live"}}}, "then": {"$ref": "#/$defs/BrainEnvelope", "properties": {"data": {"$ref": "#/$defs/PagesLive"}}}},
+        {"if": {"properties": {"type": {"const": "web.live"}}}, "then": {"$ref": "#/$defs/BrainEnvelope", "properties": {"data": {"$ref": "#/$defs/WebLive"}}}}
       ]
     },
     "BrainEnvelope": {
@@ -545,6 +549,66 @@
       "type": "object", "required": ["query_id"], "additionalProperties": false,
       "properties": {"query_id": {"type": "string"}, "app": {"type": ["string", "null"]}},
       "examples": [{"query_id": "ax_1"}]
+    },
+    "SlidesPlace": {
+      "x-direction": "brain-to-client", "x-swift": "SlidesPlace",
+      "description": "A place on the slide, in points from its corner. In items: a text with its look (size in points, color RRGGBB, font when it is not the theme's, align c or r, anchor m or b, space between letters, gap between paragraphs) and which cursor types it. In spots: a picture to come (spot, helper).",
+      "type": "object", "required": ["x", "y", "w", "h"], "additionalProperties": false,
+      "properties": {
+        "x": {"type": "number"}, "y": {"type": "number"}, "w": {"type": "number"}, "h": {"type": "number"},
+        "helper": {"type": "integer", "minimum": 0}, "spot": {"type": "integer", "minimum": 0},
+        "text": {"type": "string"}, "size": {"type": "number"}, "color": {"type": "string"}, "font": {"type": "string"},
+        "bold": {"type": "boolean"}, "italic": {"type": "boolean"}, "align": {"type": "string"}, "anchor": {"type": "string"},
+        "space": {"type": "number"}, "gap": {"type": "number"}
+      },
+      "examples": [{"x": 356, "y": 32.4, "w": 170, "h": 21, "helper": 1, "text": "Heat the water", "size": 17, "color": "2B1A12", "bold": true, "align": "c"}]
+    },
+    "SlidesLive": {
+      "x-events": ["slides.live"], "x-direction": "brain-to-client", "x-swift": "SlidesLive",
+      "description": "Only sent to clients whose session.create capabilities include slides. Slides are made in PowerPoint while the user watches. open: this file, one empty slide. slide: slide number `slide` (added when it is the next one) gets its design, the picture file at path; then the cursors type the items and wait at the spots. picture: the picture file goes in this spot of this slide. show: go to this slide. swap: the finished file takes the page's place. stop: the cursors go; no answer. Each of the others is answered with slides.result.",
+      "type": "object", "required": ["query_id", "op"], "additionalProperties": false,
+      "properties": {
+        "query_id": {"type": "string"}, "op": {"enum": ["open", "slide", "picture", "show", "swap", "stop"]},
+        "path": {"type": "string"}, "name": {"type": "string"}, "slide": {"type": "integer", "minimum": 1}, "spot": {"type": "integer", "minimum": 0},
+        "items": {"type": "array", "items": {"$ref": "#/$defs/SlidesPlace"}},
+        "spots": {"type": "array", "items": {"$ref": "#/$defs/SlidesPlace"}}
+      },
+      "examples": [{"query_id": "slides_1", "op": "open", "path": "/tmp/Page.pptx", "name": "Page.pptx"}, {"query_id": "slides_2", "op": "slide", "slide": 1, "path": "/tmp/design.svg", "items": [], "spots": [{"x": 1, "y": 2, "w": 90, "h": 90, "spot": 0, "helper": 0}]}, {"query_id": "slides_3", "op": "stop"}]
+    },
+    "PagesLive": {
+      "x-events": ["pages.live"], "x-direction": "brain-to-client", "x-swift": "PagesLive",
+      "description": "Only sent to clients whose session.create capabilities include pages. A long text is typed in Word while the user watches. open: this file, with a bookmark part1, part2 ... where each part goes, and about how many pages it will have. write: the text comes at the end of part `spot`, typed by cursor `helper`. equation: the file at path, one equation, comes there. rest: this cursor has nothing to do. swap: the finished file takes its place. stop: the cursors go; no answer. Each of the others is answered with slides.result.",
+      "type": "object", "required": ["query_id", "op"], "additionalProperties": false,
+      "properties": {
+        "query_id": {"type": "string"}, "op": {"enum": ["open", "write", "equation", "rest", "swap", "stop"]},
+        "path": {"type": "string"}, "name": {"type": "string"}, "pages": {"type": "integer", "minimum": 1}, "spot": {"type": "integer", "minimum": 1},
+        "helper": {"type": "integer", "minimum": 0}, "text": {"type": "string"}
+      },
+      "examples": [{"query_id": "live_1", "op": "open", "path": "/tmp/Text.docx", "name": "Text.docx", "pages": 3}, {"query_id": "live_2", "op": "write", "spot": 1, "helper": 0, "text": "Rivers shape "}, {"query_id": "live_3", "op": "equation", "spot": 2, "helper": 1, "path": "/tmp/eq.docx"}, {"query_id": "live_4", "op": "stop"}]
+    },
+    "WebSpot": {
+      "x-direction": "brain-to-client", "x-swift": "WebSpot",
+      "description": "A text that stops at a block of this colour (six hex digits): cursor `writer` types the rest there, and takes the block away.",
+      "type": "object", "required": ["writer", "color", "text"], "additionalProperties": false,
+      "properties": {"writer": {"type": "integer", "minimum": 0}, "color": {"type": "string", "pattern": "^[0-9a-f]{6}$"}, "text": {"type": "string", "minLength": 1}},
+      "examples": [{"writer": 0, "color": "ff2d9b", "text": " carry fresh water"}]
+    },
+    "WebLive": {
+      "x-events": ["web.live"], "x-direction": "brain-to-client", "x-swift": "WebLive",
+      "description": "Only sent to clients whose session.create capabilities include web. A file is typed in Google Docs or Google Slides while the user watches. open: the user's browser puts the file at path into Google (app: docs or slides). type: these texts are typed there, on slide `page`. stop: the cursors go; no answer. Each of the others is answered with slides.result.",
+      "type": "object", "required": ["query_id", "op"], "additionalProperties": false,
+      "properties": {
+        "query_id": {"type": "string"}, "op": {"enum": ["open", "type", "stop"]}, "app": {"enum": ["docs", "slides"]},
+        "path": {"type": "string"}, "name": {"type": "string"}, "page": {"type": "integer", "minimum": 1}, "spots": {"type": "array", "items": {"$ref": "#/$defs/WebSpot"}}
+      },
+      "examples": [{"query_id": "web_1", "op": "open", "app": "slides", "path": "/tmp/Tea.pptx", "name": "Tea.pptx"}, {"query_id": "web_2", "op": "type", "page": 1, "spots": [{"writer": 0, "color": "ff2d9b", "text": " to make tea"}]}, {"query_id": "web_stop", "op": "stop"}]
+    },
+    "SlidesResult": {
+      "x-events": ["slides.result"], "x-direction": "client-to-brain", "x-swift": "SlidesResult",
+      "description": "changed (swap): the user changed the page meanwhile, so it stays open next to the finished file.",
+      "type": "object", "required": ["query_id", "ok"], "additionalProperties": false,
+      "properties": {"query_id": {"type": "string"}, "ok": {"type": "boolean"}, "error": {"type": ["string", "null"]}, "changed": {"type": ["boolean", "null"]}},
+      "examples": [{"query_id": "slides_1", "ok": true}, {"query_id": "slides_1", "ok": false, "error": "not_allowed"}]
     }
   }
 }
