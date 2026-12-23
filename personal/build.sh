@@ -7,13 +7,24 @@ SRC="$ROOT/src"; APP="$ROOT/Buddy.app"; NEW="$ROOT/.build-new.app"; OLD="$ROOT/B
 export DEVELOPER_DIR=/Library/Developer/CommandLineTools
 if pgrep -f "$APP/Contents/MacOS/Freefall" >/dev/null; then echo "Quit Buddy first."; exit 1; fi
 
+# With Apple's developer tools: build from the code, and keep the result as the
+# ready-built copy. Without them: use that copy, if it was built from this code.
+PRE="$SRC/personal/prebuilt"; HASH="$(sh "$SRC/personal/source-hash.sh")"
 cd "$SRC/app"
-/usr/bin/xcrun swift build -c release --product FreefallApp
-BIN="$(/usr/bin/xcrun swift build -c release --show-bin-path)"
+if [ -x "$DEVELOPER_DIR/usr/bin/swift" ] && [ "${BUDDY_PREBUILT:-}" != 1 ]; then
+  /usr/bin/xcrun swift build -c release --product FreefallApp
+  EXE="$(/usr/bin/xcrun swift build -c release --show-bin-path)/FreefallApp"
+  mkdir -p "$PRE"; cp "$EXE" "$PRE/Buddy"; echo "$HASH" > "$PRE/SOURCE"
+else
+  if [ ! -f "$PRE/Buddy" ] || [ "$(cat "$PRE/SOURCE" 2>/dev/null)" != "$HASH" ]; then
+    echo "No ready-built Buddy for this code. Install Apple's developer tools (xcode-select --install), then run this again."; exit 1
+  fi
+  EXE="$PRE/Buddy"; echo "Using the ready-built Buddy (no developer tools needed)"
+fi
 
 rm -rf "$NEW"
 ditto "$APP" "$NEW"
-cp "$BIN/FreefallApp" "$NEW/Contents/MacOS/Freefall"
+cp "$EXE" "$NEW/Contents/MacOS/Freefall"
 SITE="$NEW/Contents/Resources/brain/python/lib/python3.13/site-packages"
 rsync -a --delete --exclude __pycache__ "$SRC/src/freefall/" "$SITE/freefall/"
 # Presentations: python-pptx (MIT), lxml (BSD), XlsxWriter (BSD).

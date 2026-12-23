@@ -1,7 +1,7 @@
 #!/bin/sh
 # Set up Buddy on a Mac with one command: first install, a new Mac, or a repair.
-# Everything it needs is in this repository, except Apple's developer tools and
-# Claude Code, which it installs from Apple and Anthropic. See README.md.
+# Everything it needs is in this repository, including a ready-built Buddy, except
+# Claude Code, which it installs from Anthropic. See README.md.
 set -u
 HERE="$(cd "$(dirname "$0")/.." && pwd)"              # the code this was run from
 ROOT="${BUDDY_ROOT:-$HOME/freefall-personal}"; SRC="$ROOT/src"; APP="$ROOT/Buddy.app"
@@ -22,17 +22,22 @@ fi
 # A browser marks downloaded files; macOS would then refuse the packages Buddy loads.
 xattr -dr com.apple.quarantine "$SRC" 2>/dev/null || true
 
-# 2. Apple's developer tools (to build the app).
-if ! { xcode-select -p >/dev/null 2>&1 && xcrun --find swift >/dev/null 2>&1; }; then
+# 2. Apple's developer tools: only when the ready-built Buddy does not match this code.
+TOOLS=/Library/Developer/CommandLineTools/usr/bin/swift
+if [ -x "$TOOLS" ] && [ "${BUDDY_PREBUILT:-}" != 1 ]; then
+  echo "Developer tools: ok"
+elif [ -f "$SRC/personal/prebuilt/Buddy" ] && [ "$(cat "$SRC/personal/prebuilt/SOURCE" 2>/dev/null)" = "$(sh "$SRC/personal/source-hash.sh")" ]; then
+  echo "Developer tools: not needed (ready-built Buddy matches this code)"
+else
   say "Installing Apple's developer tools"
   xcode-select --install >/dev/null 2>&1 || true
   echo "A window opened: click Install and wait. This setup goes on by itself when it is done (10 to 30 minutes)."
   i=0
-  until xcode-select -p >/dev/null 2>&1 && xcrun --find swift >/dev/null 2>&1; do
+  until [ -x "$TOOLS" ]; do
     sleep 15; i=$((i + 1)); [ $i -gt 240 ] && stop "The developer tools are still not installed. Run: xcode-select --install   then run this again."
   done
+  echo "Developer tools: ok"
 fi
-echo "Developer tools: ok"
 
 # 3. Claude Code, signed in with your own account (Buddy thinks through it).
 CLAUDE="$(command -v claude 2>/dev/null || true)"

@@ -20,10 +20,11 @@ see [LICENSE](LICENSE)). Buddy is not made or supported by the Freefall authors.
 - A Mac with an Apple chip (M1 or later), macOS 14 or later. 8 GB of memory is enough.
 - About 5 GB of free space, and an internet connection.
 - A Claude Pro or Max plan.
-- About 30 minutes, mostly waiting for Apple's developer tools.
+- About 10 minutes.
 
-Everything else is in this repository, including the original Freefall 0.3.0 app that Buddy
-is built on (in `personal/base`, unchanged, checked against its official checksum).
+Everything else is in this repository: a ready-built Buddy (`personal/prebuilt`, checked against
+the code before use) and the original Freefall 0.3.0 app it is built on (`personal/base`,
+unchanged, checked against its official checksum). Apple's developer tools are not needed.
 
 ## Install Buddy (new Mac, or after deleting it)
 
@@ -41,12 +42,10 @@ press Return:
 
 It does everything, step by step, and says what it is doing:
 
-- **Apple's developer tools:** if they are missing, a window opens: click **Install**.
-  The setup waits and goes on by itself.
 - **Claude Code:** installed with Anthropic's installer. When a browser page opens,
   sign in with **your own** Claude account.
-- **Buddy:** puts the code in `~/freefall-personal`, unpacks Freefall 0.3.0, builds Buddy
-  (about 2 minutes), adds it to Applications, turns hands-free on, and starts it.
+- **Buddy:** puts the code in `~/freefall-personal`, unpacks Freefall 0.3.0, puts the ready-built
+  Buddy in it, adds it to Applications, turns hands-free on, and starts it.
   Claude is already chosen; there is no other sign-in.
 
 If something goes wrong it stops and says what to do; then run the same line again.
@@ -102,9 +101,16 @@ macOS permission boxes or types passwords; those are yours.
 
 ---
 
+## Changing Buddy's code
+
+Changing the code needs Apple's developer tools (about 2 GB): run `xcode-select --install`
+once. Then `~/freefall-personal/quick.sh ~/freefall-personal/build.log` rebuilds and restarts
+Buddy. (If the code no longer matches the ready-built Buddy and the tools are missing, the
+setup installs them by itself.)
+
 ## Keeping it up to date
 
-After changing Buddy, back it up to this repository with (or ask Claude Code to "back up Buddy"):
+After changing Buddy, rebuild it (above), then back it up to this repository with (or ask Claude Code to "back up Buddy"):
 
     ~/freefall-personal/upload.sh
 
