@@ -59,7 +59,8 @@ fi
 echo "Claude Code: signed in"
 
 # 4. Freefall 0.3.0, the app Buddy is built on (saved in personal/base).
-if [ ! -d "$APP" ]; then
+if [ ! -d "$APP" ] && [ ! -d "${BUDDY_APPS:-/Applications}/Buddy.app" ] && [ ! -d "$HOME/Applications/Buddy.app" ]; then
+  rm -f "$APP"  # a link to a Buddy that was deleted
   say "Unpacking Freefall 0.3.0, Buddy's base"
   T="$(mktemp -d)"; cat "$SRC"/personal/base/Freefall-macOS.dmg.part-* > "$T/f.dmg" || stop "The saved Freefall download is missing."
   [ "$(shasum -a 256 "$T/f.dmg" | cut -d' ' -f1)" = "$(cat "$SRC/personal/base/SHA256")" ] || stop "The saved Freefall download is damaged. Download the code again."
@@ -73,10 +74,10 @@ fi
 # 5. Build Buddy.
 say "Building Buddy (about 2 minutes)"
 cp "$SRC/personal/build.sh" "$SRC/personal/quick.sh" "$ROOT/" && chmod +x "$ROOT/build.sh" "$ROOT/quick.sh"
-if pgrep -f "$APP/Contents/MacOS/Freefall" >/dev/null; then osascript -e 'quit app "Buddy"' >/dev/null 2>&1; sleep 3; fi
+if [ -z "${BUDDY_APPS:-}" ] && pgrep -f "/Buddy.app/Contents/MacOS/Freefall" >/dev/null; then osascript -e 'quit app "Buddy"' >/dev/null 2>&1; sleep 3; fi
 "$ROOT/build.sh" > "$ROOT/build.log" 2>&1 || { tail -15 "$ROOT/build.log"; stop "The build failed. The full report is in $ROOT/build.log"; }
 codesign --verify --deep --strict "$APP" || stop "The built app's signature does not check out."
-echo "Built $APP"
+echo "In Applications: $(readlink "$APP")"
 
 # 6. The speech model that hears "Hey Buddy". Speech is turned into text on this Mac.
 # Only when none was ever chosen: a choice made in Settings > Voice stays.
@@ -93,12 +94,7 @@ if ! defaults read "$ID" speechModel >/dev/null 2>&1; then
   printf '\nSpeech model: ready\n'
 fi
 
-# 7. Applications, hands-free on, start.
-if [ "${BUDDY_NO_LINK:-}" != 1 ]; then
-  if [ -L /Applications/Buddy.app ] || [ ! -e /Applications/Buddy.app ]; then
-    ln -sfn "$APP" /Applications/Buddy.app && echo "In Applications: Buddy"
-  else echo "Another Buddy.app is in Applications; left as it is. Open $APP instead."; fi
-fi
+# 7. Hands-free on, start.
 mkdir -p "$HOME/.freefall"; [ -f "$HOME/.freefall/handsfree" ] || printf on > "$HOME/.freefall/handsfree"
 rm -f "$ROOT/.setup-unfinished"
 [ "${BUDDY_NO_OPEN:-}" = 1 ] || open "$APP"

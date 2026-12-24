@@ -1,11 +1,23 @@
 #!/bin/sh
 # Rebuild "Buddy.app" from src/ (personal use on this Mac only). Made from Freefall.
-# The old app is kept as "Buddy (previous).app".
+# Buddy itself is in Applications, where macOS lists it; a link to it is next to src/.
+# The old app is kept there as "Buddy (previous).app".
 set -eu
 ROOT="$(cd "$(dirname "$0")" && pwd)"
-SRC="$ROOT/src"; APP="$ROOT/Buddy.app"; NEW="$ROOT/.build-new.app"; OLD="$ROOT/Buddy (previous).app"
+SRC="$ROOT/src"; APPS="${BUDDY_APPS:-/Applications}"  # BUDDY_APPS: only for trying the setup
+[ -w "$APPS" ] || { APPS="$HOME/Applications"; mkdir -p "$APPS"; }
+APP="$APPS/Buddy.app"; LINK="$ROOT/Buddy.app"; NEW="$ROOT/.build-new.app"; OLD="$ROOT/Buddy (previous).app"
 export DEVELOPER_DIR=/Library/Developer/CommandLineTools
-if pgrep -f "$APP/Contents/MacOS/Freefall" >/dev/null; then echo "Quit Buddy first."; exit 1; fi
+for a in "$APP" "$LINK"; do
+  if pgrep -f "$a/Contents/MacOS/Freefall" >/dev/null; then echo "Quit Buddy first."; exit 1; fi
+done
+# The app to start from: the one in Applications or, for a first install and from
+# before Buddy moved there, the one next to src/.
+HAVE="$APP"; if [ -L "$APP" ] || [ ! -d "$APP" ]; then HAVE="$LINK"; fi
+case "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$HAVE/Contents/Info.plist" 2>/dev/null)" in
+  ai.freefall.*) ;;
+  *) echo "$HAVE is not Buddy. Rename it, then run this again."; exit 1 ;;
+esac
 
 # With Apple's developer tools: build from the code, and keep the result as the
 # ready-built copy. Without them: use that copy, if it was built from this code.
@@ -23,7 +35,7 @@ else
 fi
 
 rm -rf "$NEW"
-ditto "$APP" "$NEW"
+ditto "$HAVE" "$NEW"
 cp "$EXE" "$NEW/Contents/MacOS/Freefall"
 SITE="$NEW/Contents/Resources/brain/python/lib/python3.13/site-packages"
 rsync -a --delete --exclude __pycache__ "$SRC/src/freefall/" "$SITE/freefall/"
@@ -67,6 +79,8 @@ codesign --force --keychain "$KC" --sign "$ID" --timestamp=none --options runtim
 codesign --verify --deep --strict "$NEW"
 
 rm -rf "$OLD"
-mv "$APP" "$OLD"
+mv "$HAVE" "$OLD"
+[ ! -L "$APP" ] || rm "$APP"
 mv "$NEW" "$APP"
+ln -sfn "$APP" "$LINK"
 echo "Built $APP"

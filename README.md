@@ -45,7 +45,7 @@ It does everything, step by step, and says what it is doing:
   sign in with **your own** Claude account.
 - **Buddy:** puts the code in `~/freefall-personal`, unpacks Freefall 0.3.0, puts the ready-built
   Buddy in it, downloads the speech model that hears you (about 240 MB, it runs on this
-  Mac), adds Buddy to Applications, turns hands-free on, and starts it.
+  Mac), puts Buddy in Applications, turns hands-free on, and starts it.
   Claude is already chosen; there is no other sign-in.
 
 If something goes wrong it stops and says what to do; then run the same line again.
@@ -158,8 +158,7 @@ To keep Buddy's memory and learned shortcuts when moving to a new Mac, copy the 
 
 Quit Buddy, then in Terminal:
 
-    rm /Applications/Buddy.app
-    rm -rf ~/freefall-personal ~/.freefall
+    rm -rf /Applications/Buddy.app ~/freefall-personal ~/.freefall
 
 Then turn Buddy off (or remove it with **−**) in System Settings → Privacy & Security
 under Accessibility, Screen Recording and Microphone.
