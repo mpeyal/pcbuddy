@@ -10,9 +10,13 @@ from __future__ import annotations
 import ctypes
 import os
 import sys
+import time
 
 # Siri's own listener (always on), our chimes, and the `say` tool the spoken tests use.
 _IGNORED = {"corespeechd", "afplay", "say"}
+# Plays the sound of a timer or an alarm that rings, and of every notification: never words.
+_RINGS = "NotificationCenter"
+RANG_S = 5.0  # "stop" this soon after it was heard was meant for it
 _GLOBAL = int.from_bytes(b"glob", "big")
 
 
@@ -32,21 +36,34 @@ def _name(pid: int) -> str:
 
 echo_free = False  # the microphone filters out what this computer plays (handsfree.mac_mic)
 changed = 0.0  # when that was last switched (time.monotonic)
+rang = float("-inf")  # when `audio_in_use` last found something ringing (time.monotonic)
 last_other = ""  # the name of the app `audio_in_use` last answered "other" for
 
 
 def audio_in_use() -> str:
     """ "other": another app; "own": only Freefall itself is speaking; "" no
     one, or it cannot be read (before macOS 14.2)."""
-    global last_other
+    global last_other, rang
     found = ""
     for pid, _plays, records in sound_users():
         if pid == os.getppid():  # the app that started this brain: reading a reply out
             found = "own"
+        elif not records and _name(pid) == _RINGS:
+            rang = time.monotonic()
         elif not (echo_free and not records):  # a filtered video is not heard at all
             last_other = _name(pid)
             return "other"
     return found
+
+
+def _counts(name: str, records: bool) -> bool:
+    """A sound player that has just ended has no name any more: our own chime, for a moment."""
+    return name not in _IGNORED and bool(name or records)
+
+
+def ringing() -> bool:
+    """A timer, an alarm or a notification sounds, or did a moment ago."""
+    return time.monotonic() - rang < RANG_S
 
 
 def video_playing() -> bool:
@@ -84,7 +101,7 @@ def sound_users() -> list[tuple[int, bool, bool]]:
             plays, records = bool(value(obj, "piro")), bool(value(obj, "piri"))
             if plays or records:
                 pid = value(obj, "ppid")
-                if pid != os.getpid() and _name(pid) not in _IGNORED:
+                if pid != os.getpid() and _counts(_name(pid), records):
                     found.append((pid, plays, records))
     except (OSError, AttributeError):
         pass

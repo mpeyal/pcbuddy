@@ -473,6 +473,7 @@ RECOVERY_HINTS = {
     "no_window": "that app has no window open. Do not look for it: open the app if a window is needed.",
     "window_failed": "the window did not change. Look, and use its own buttons or the Window menu.",
     "no_timer": "no timer is running. Tell the user with say.",
+    "no_ring": "no timer or alarm of Clock rings now. The sound may come from a video, music or a call: look for it.",
     "no_stopwatch": "the stopwatch is not running. If a timer is running the user may mean that: use the timer lines. Else tell the user with say.",
     "typing_unverified": "some of the text may be in the field, perhaps in the wrong order. Look at it first; "
     "if it is wrong, press cmd+a and type the whole text again.",

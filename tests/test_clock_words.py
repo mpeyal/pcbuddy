@@ -26,6 +26,11 @@ MORNING, EVENING = datetime(2026, 12, 22, 5, 20), datetime(2026, 12, 22, 21, 0)
         ("set timer for half an hour", "timer 0:30:00"), ("Set a timer for twenty five minutes", "timer 0:25:00"), ("Set a timer for two and a half minutes", "timer 0:02:30"),
         ("Remind me in ten minutes.", "timer 0:10:00"), ("Pause the timer", "timer pause"), ("Resume timer", "timer resume"), ("Cancel the timer.", "timer cancel"), ("stop the timer", "timer pause"),
         ("Start the stopwatch.", "stopwatch start"), ("start stop watch", "stopwatch start"), ("Stop the stopwatch", "stopwatch stop"), ("Turn off the stopwatch", "stopwatch stop"),
+        ("stop the timer sound", "ring stop"), ("Stop the alarm sound.", "ring stop"), ("stop ringing", "ring stop"), ("Stop the sound", "ring stop"), ("stop that noise", "ring stop"),
+        ("turn off the timer sound", "ring stop"), ("turn off the ringing", "ring stop"), ("silence the timer", "ring stop"), ("dismiss the alarm", "ring stop"),
+        ("Open Alarm.", "alarm show"), ("open Stopwatch.", "stopwatch show"), ("Open the top watch.", "stopwatch show"), ("start the top watch", "stopwatch start"),
+        ("open the alarm clock", "alarm show"), ("show me my alarms", "alarm show"), ("Show all the alarms", "alarm show"), ("go to the timers page", "timer show"), ("open timer", "timer show"),
+        ("open the countdown", "timer show"), ("open the stop watch in the clock app", "stopwatch show"), ("launch the stopwatch app", "stopwatch show"), ("Open world clock", "worldclock show"),
         ("turn the stopwatch on", "stopwatch start"), ("Reset the stopwatch.", "stopwatch reset"), ("Pause stopwatch", "stopwatch stop"), ("Lap.", "stopwatch lap"),
     ],
 )  # fmt: skip
@@ -39,7 +44,7 @@ def test_clock_requests(said, name):
     [
         "Set an alarm for 7 am every weekday", "set an alarm for 7 am called gym", "Set an alarm for 25:00", "set an alarm", "set a timer", "Set a timer for ages",
         "remind me in ten minutes to call mum", "remind me to buy milk", "The alarm was loud", "What is a timer?", "search for alarm clocks", "set an alarm for tomorrow at 8 am",
-        "Delete all alarms", "turn off the fire alarm", "stop the oven timer", "set a timer for 30 hours", "Take a lap around the park",
+        "Delete all alarms", "turn off the sound", "stop the ring tone app", "what is that noise?", "stop the sound recording", "open the alarm settings", "open the clock", "show me how to set an alarm", "open the alarm and call Sam", "turn off the fire alarm", "stop the oven timer", "set a timer for 30 hours", "Take a lap around the park",
     ],
 )  # fmt: skip
 def test_what_needs_more_than_a_time_is_the_models(said):

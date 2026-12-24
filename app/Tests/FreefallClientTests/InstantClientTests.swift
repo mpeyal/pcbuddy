@@ -219,8 +219,20 @@ import Testing
         let seven = ClockAction.Time(hour: 7, minute: 30)!
         #expect(clock("alarm 07:30") == .alarm(seven) && clock("alarm 07:30 off") == .alarmSwitch(.at(seven), on: false) && clock("alarm 07:30? on") == .alarmSwitch(.near(seven), on: true))
         #expect(clock("alarm all off") == .alarmSwitch(.all, on: false) && clock("alarm delete") == .alarmDelete(.only) && clock("timer 1:20:00") == .timer(hours: 1, minutes: 20, seconds: 0))
+        #expect(clock("alarm show") == .show(.alarms) && clock("timer show") == .show(.timers) && clock("stopwatch show") == .show(.stopwatch) && clock("worldclock show") == .show(.worldClock))
         #expect(clock("timer pause") == .timerPause && clock("stopwatch lap") == .stopwatch(.lap))
         for bad in ["alarm", "alarm 24:00", "alarm 7", "alarm all delete", "timer 0:00:00", "timer 10", "timer 25:00:00", "stopwatch", "stopwatch fly", "alarm 07:30 maybe"] { #expect(clock(bad) == nil, "\(bad)") }
+        // What rings: the names its notification gives.
+        #expect(clock("ring stop") == .stopRinging && clock("ring") == nil && clock("ring start") == nil)
+        let own = { (n: String) in "Name:\(n)\nTarget:0x0\nSelector:(null)" }
+        #expect(ClockRing.kind("Clock, Timer", ["AXPress", own("Show Details"), own("Repeat"), own("Stop"), own("Close")]) == .timer)
+        #expect(ClockRing.kind("Clock, Alarm", ["AXPress", own("Snooze"), own("Stop")]) == .alarm && ClockRing.kind("Clock, Alarm", [own("Stop")]) == .alarm)
+        #expect(ClockRing.kind("Clock, Timer", ["AXPress", own("Close")]) == nil && ClockRing.kind("Messages, Clock, Stop", [own("Stop"), own("Repeat")]) == nil)
+        #expect(ClockRing.action("Stop", in: [own("Stop it"), own("Stop")]) == own("Stop") && ClockRing.action("Stop", in: [own("Stop it")]) == nil)
+        let rang = Date()
+        #expect(!TimerSilencer.isDue(since: rang, now: rang + 1.5) && TimerSilencer.isDue(since: rang, now: rang + 2))
+        #expect(ClockControl.isOn("1" as NSString) && ClockControl.isOn(NSNumber(value: 1)))  // an alarm's switch, a page
+        #expect(!ClockControl.isOn("0" as NSString) && !ClockControl.isOn(NSNumber(value: 0)) && !ClockControl.isOn(nil))
         #expect(ClockAction.Time(card: "11:45AM, Alarm, On") == ClockAction.Time(hour: 11, minute: 45) && ClockAction.Time(card: "12:05\u{202F}AM, Gym, Off") == ClockAction.Time(hour: 0, minute: 5))
         #expect(ClockAction.Time(card: "7:30 PM, Alarm") == ClockAction.Time(hour: 19, minute: 30) && ClockAction.Time(card: "19:30, Alarm") == ClockAction.Time(hour: 19, minute: 30) && ClockAction.Time(card: "Alarm, On") == nil)
         let e = Executor(mode: .background, targetApp: nil)

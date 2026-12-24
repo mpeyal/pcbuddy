@@ -1433,6 +1433,7 @@ class Session:
         "no_window": "that app has no window open",
         "window_failed": "the window did not change",
         "no_timer": "no timer is running",
+        "no_ring": "nothing is ringing",
         "no_stopwatch": "the stopwatch is not running",
         "no_volume": "this speaker or screen has its own volume control",
         "no_brightness": "this screen has its own brightness control",
@@ -1466,7 +1467,7 @@ class Session:
         return instant.pointer_in_frame(p["x"], p["y"], frame, self.displays) if p else None
 
     # What a direct command could not do, but Claude can by looking at the screen.
-    BY_HAND = {"clock_failed", "clock_busy", "no_stopwatch", "window_failed", "unknown_app"}
+    BY_HAND = {"clock_failed", "clock_busy", "no_stopwatch", "no_ring", "window_failed", "unknown_app"}
 
     async def run_instant(self, t, intent, decider=None):
         """The matched lines go through the same safety gate, mode checks and

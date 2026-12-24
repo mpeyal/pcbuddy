@@ -62,6 +62,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         NSApp.mainMenu = main
     }
 
+    /// Timers that end ring for two seconds, not until someone comes.
+    private let silencer = TimerSilencer()
+
     func applicationDidFinishLaunching(_ n: Notification) {
         // Apps a crashed or killed run asked for their accessibility tree go back first.
         try? FileManager.default.createDirectory(at: UpdateController.profile, withIntermediateDirectories: true)
@@ -80,6 +83,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
                 self?.commandPanel?.close()
             }
         }
+        silencer.start()
         installMenu()
         u.start()
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)

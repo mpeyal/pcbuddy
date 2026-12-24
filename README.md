@@ -90,7 +90,7 @@ Things it does at once, without waiting for Claude:
 | "minimize Safari", "maximize it", "make it full screen", "exit full screen" | windows |
 | "put Word on the left", "hide Safari", "show the desktop", "bring it back" | |
 | "volume up", "mute", "brightness 50" | sound and screen |
-| "set a timer for 10 minutes", "set an alarm for 7:30", "start the stopwatch" | Clock |
+| "set a timer for 10 minutes", "set an alarm for 7:30", "start the stopwatch", "open my alarms", "stop ringing" | Clock. A timer that ends rings for two seconds, then stops by itself; an alarm rings until you stop it |
 
 Anything else goes to Claude, for example "write a paragraph about solar energy in Word",
 "make a presentation about my research", or "play a slideshow of my Pictures folder".

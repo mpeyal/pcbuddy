@@ -124,7 +124,7 @@ def time_of_day(text: str, now: datetime, morning: bool = False) -> tuple[int, i
 
 # ------------------------------------------------------------------ phrases
 _THE = r"(?:(?:the|my|a|an|this|that)\s+)?"
-_WATCH = rf"{_THE}stop\s?-?watch"
+_WATCH = rf"{_THE}s?top\s?-?watch"  # "top watch": heard for it
 _TIMER = rf"{_THE}(?:timer|countdown)"
 _ALARM = rf"{_THE}alarms?(?:\s+clock)?"
 _AT = r"(?:\s+(?:clock\s+)?(?:for|at|to))?"
@@ -148,6 +148,20 @@ _TIMER_FOR = re.compile(
 )
 _WAKE = re.compile(r"^wake\s+me(?:\s+up)?\s+(?:at|by)\s+(?P<t>.+)$", re.I)
 _SET = re.compile(rf"^(?:(?:set|make|create|add|put)\s+)(?:up\s+)?{_ALARM}{_AT}\s+(?P<t>.+)$|^{_ALARM}\s+(?:for|at)\s+(?P<t2>.+)$|^set\s+{_THE}(?P<t3>.+?)\s+alarm$", re.I)
+# "Open the alarm": its page in Clock. There is no app of that name.
+_SHOW = re.compile(
+    r"^(?:open|show(?:\s+me)?|launch|display|view|check|see|bring\s+up|pull\s+up|go\s+to|switch\s+to)(?:\s+up)?\s+(?:(?:the|my|an?|all|of|to)\s+)*"
+    r"(?:(?P<worldclock>world\s+clocks?)|(?P<alarm>alarms?)|(?P<timer>timers?|count\s?downs?)|(?P<stopwatch>s?top\s?-?watch))"
+    r"(?:\s+(?:clock|app|application|page|tab|screen|window|please|now))*(?:\s+(?:in|on|from)\s+(?:the\s+)?clock(?:\s+app)?)?$",
+    re.I,
+)
+# The sound of a timer that ended, or of an alarm. ("Turn off the sound" is the Mac's: mute.)
+_RING = re.compile(
+    r"^(?:stop|silence|end|quiet|kill)\s+(?:(?:the|that|this|my)\s+)?(?:(?:timers?|alarms?|clock)(?:'s)?\s+)?(?:ring(?:ing|tone|er)?|beeping|buzzing|noise|sound)$"
+    r"|^(?:shut|turn|switch)\s+off\s+(?:(?:the|that|this|my)\s+)?(?:(?:timers?|alarms?|clock)(?:'s)?\s+(?:ring(?:ing|tone|er)?|beeping|buzzing|noise|sound)|ringing|beeping|buzzing)$"
+    r"|^(?:silence|dismiss|quiet)\s+(?:(?:the|that|this|my)\s+)?(?:timer|alarm)$",
+    re.I,
+)
 _WHICH = r"(?:(?P<all>all)\s+)?(?:(?:the|my|of|that|this)\s+)*"
 _SWITCH = [
     (word, re.compile(rf"^(?:{verb})\s+{_WHICH}(?:(?P<t>.+?)\s+)?alarms?{tail}(?:\s+(?:for|at)\s+(?P<t2>.+))?$", re.I))
@@ -162,9 +176,13 @@ _SWITCH = [
 def match(text: str, now: datetime | None = None) -> str | None:
     """The `system ...` name for a request about the clock, or None."""
     s = " ".join(text.replace("’", "'").strip(" .,!?").split())
-    if not re.search(r"\b(?:alarms?|timer|countdown|stop\s?-?watch|(?:wake|remind)\s+me|lap)\b", s, re.I) or len(s) > 90:
+    if not re.search(r"\b(?:alarms?|timers?|count\s?downs?|s?top\s?-?watch|world\s+clocks?|(?:wake|remind)\s+me|lap|ring\w*|beeping|buzzing|noise|sound)\b", s, re.I) or len(s) > 90:
         return None
     now = now or datetime.now()
+    if _RING.match(s):
+        return "system ring stop"
+    if m := _SHOW.match(s):
+        return f"system {m.lastgroup} show"
     for name, p in _STOPWATCH:
         if p.match(s):
             return f"system stopwatch {name}"

@@ -290,6 +290,92 @@ def test_a_reconnect_keeps_it_awake(tmp_path):
     assert HandsFree(Session(tmp_path)).awake
 
 
+def test_a_restart_soon_after_a_request_keeps_it_awake(tmp_path):
+    def restarted():
+        handsfree._awake.clear()
+        return HandsFree(Session(tmp_path)).awake
+
+    assert not restarted()  # never woken
+    said(tmp_path, "Hey Freefall, open Safari")
+    assert restarted()
+    kept = handsfree.awake_path(Session(tmp_path).cfg)
+    old = time.time() - handsfree.AWAKE_KEPT_S - 5
+    os.utime(kept, (old, old))
+    assert not restarted()  # long ago
+    said(tmp_path, "open Notes", awake=True)
+    assert restarted()  # each request counts
+    said(tmp_path, "go to sleep", awake=True)
+    assert not kept.exists() and not restarted()
+
+
+@pytest.mark.parametrize(
+    ("text", "awake", "busy", "want", "after"),
+    [
+        ("Stop.", True, False, [("handsfree.heard", "")], True),  # it stays awake
+        ("Hey Buddy, stop", False, False, [("handsfree.heard", "")], False),
+        ("Stop.", False, False, [], False),
+        ("Stop.", True, True, ["STOP", ("handsfree.heard", "")], True),
+        ("Thank you. Stop. Bye.", True, False, [("handsfree.heard", "")], True),  # the tone around it
+    ],
+)
+def test_stop_ends_what_rings(tmp_path, monkeypatch, text, awake, busy, want, after):
+    s = Session(tmp_path, busy)
+    seen = []
+
+    async def emit(kind, **data):
+        seen.append((kind, data.get("text", "")))
+
+    async def stop():
+        seen.append("STOP")
+
+    s.emit, s.stop = emit, stop
+    hf = HandsFree(s, sound=lambda _: None)
+    hf.awake = awake
+    monkeypatch.setattr(others, "rang", time.monotonic())
+    asyncio.run(hf.said(text, time.monotonic()))
+    assert seen == want and hf.awake is after
+    monkeypatch.setattr(others, "rang", time.monotonic() - others.RANG_S - 1)
+    if awake and not busy:
+        asyncio.run(hf.said("Stop.", time.monotonic()))
+        assert not hf.awake  # nothing rings: back to sleep, as ever
+
+
+def test_a_ringing_tone_heard_as_words_does_nothing(tmp_path, monkeypatch):
+    monkeypatch.setattr(others, "rang", time.monotonic())
+    s = Session(tmp_path)
+    handsfree.switch_path(s.cfg).write_text("on")
+    hf = HandsFree(s, sound=lambda _: None)
+    hf.awake, hf.follow_until = True, time.monotonic() + 60
+    for tone in ("Bye.", "Goodbye.", "Quit.", "Thank you.", "Make it bigger."):
+        asyncio.run(hf.said(tone, time.monotonic()))
+        assert hf.awake and s.done == [], tone
+    asyncio.run(hf.said("Open Notes.", time.monotonic()))
+    assert s.done == ["Open Notes."]  # a clear command still runs
+    asyncio.run(hf.said("Hey Buddy, go to sleep.", time.monotonic()))
+    assert not hf.awake
+    monkeypatch.setattr(others, "rang", float("-inf"))
+    hf.awake = True
+    asyncio.run(hf.said("Bye.", time.monotonic()))
+    assert not hf.awake
+
+
+def test_our_own_chime_is_no_other_app():
+    assert not others._counts("afplay", False) and not others._counts("", False)  # playing, and just ended
+    assert others._counts("Music", False) and others._counts("zoom.us", True) and others._counts("", True)
+
+
+def test_what_rings_is_no_other_app(monkeypatch):
+    monkeypatch.setattr(others, "echo_free", False)
+    monkeypatch.setattr(others, "rang", float("-inf"))
+    monkeypatch.setattr(others, "_name", {1: "NotificationCenter", 2: "Music"}.get)
+    users = [(1, True, False)]
+    monkeypatch.setattr(others, "sound_users", lambda: users)
+    assert not others.ringing() and others.audio_in_use() == "" and others.ringing()
+    assert others.video_playing()  # but it is filtered out of the microphone
+    users.append((2, True, False))
+    assert others.audio_in_use() == "other"
+
+
 @pytest.mark.parametrize(
     ("text", "awake", "others", "early", "want"),
     [

@@ -965,6 +965,7 @@ public final class ClientSession {
             guard let heard = try? env.payload(HeardEvent.self) else { break }
             guard !heard.text.isEmpty else {  // only quiet, no request yet
                 if let seconds = heard.listening { overlay?.model.listen(for: seconds) }
+                else { DispatchQueue.global(qos: .userInitiated).async { ClockRing.stop() } }  // "stop" with nothing running
                 break
             }
             resumeInput()

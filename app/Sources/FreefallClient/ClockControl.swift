@@ -14,20 +14,32 @@ struct ClockControl {
 
     static func run(_ action: ClockAction) -> String? {
         if locked { return "screen_locked" }
+        // What rings is stopped first: its timer has ended, there is nothing left to pause.
+        switch action {
+        case .stopRinging: return ClockRing.stop() || ClockRing.justStopped ? nil : "no_ring"
+        case .timerPause, .timerCancel: if ClockRing.stop(.timer) { return nil }
+        case .alarmSwitch(.only, on: false), .alarmSwitch(.all, on: false): if ClockRing.stop(.alarm), action == .alarmSwitch(.only, on: false) { return nil }
+        default: break
+        }
         guard let clock = ClockControl() else { return "clock_failed" }
+        if case .show(let page) = action { return clock.show(page) }
         // A form the user has open is theirs.
         if clock.first("AXDateTimeArea") != nil { return "clock_busy" }
         switch action {
+        case .show, .stopRinging: return nil
         case .stopwatch(let what): return clock.stopwatch(what)
         case .timer(let h, let m, let s): return clock.startTimer([h, m, s])
-        case .timerPause: return clock.pressTimer("Pause", then: "Resume")
+        case .timerPause: return ended(clock.pressTimer("Pause", then: "Resume"))
         case .timerResume: return clock.pressTimer("Resume", then: "Pause")
-        case .timerCancel: return clock.pressTimer("Cancel", then: nil)
+        case .timerCancel: return ended(clock.pressTimer("Cancel", then: nil))
         case .alarm(let t): return clock.setAlarm(t)
         case .alarmSwitch(let which, let on): return clock.switchAlarm(which, on: on)
         case .alarmDelete(let which): return clock.deleteAlarm(which)
         }
     }
+
+    /// "Stop the timer" said just after its sound ended by itself: that is done already.
+    private static func ended(_ error: String?) -> String? { error == "no_timer" && ClockRing.justStopped ? nil : error }
 
     // MARK: - Clock's window
 
@@ -58,6 +70,8 @@ struct ClockControl {
         var v: AnyObject?
         return AXUIElementCopyAttributeValue(e, key as CFString, &v) == .success ? v : nil
     }
+    /// Clock gives the state of its pages as a number, and of an alarm's switch as a text: "1".
+    static func isOn(_ value: AnyObject?) -> Bool { (value as? NSNumber)?.intValue == 1 || value as? String == "1" }
     private static func role(_ e: AXUIElement) -> String { value(e, kAXRoleAttribute) as? String ?? "" }
     private static func name(_ e: AXUIElement) -> String {
         for k in [kAXTitleAttribute, kAXDescriptionAttribute] { if let s = value(e, k) as? String, !s.isEmpty { return s } }
@@ -84,11 +98,38 @@ struct ClockControl {
     private func button(_ name: String) -> AXUIElement? { first("AXButton", name, enabled: true) }
     @discardableResult private func press(_ e: AXUIElement) -> Bool { AXUIElementPerformAction(e, kAXPressAction as CFString) == .success }
 
+    /// The alarm form opens, saves and closes only while Clock is in front, and any other
+    /// window may come up in between: Clock is brought back, and the button pressed again.
+    private func insist(_ target: () -> AXUIElement?, until done: () -> Bool) -> Bool {
+        for _ in 0..<3 {
+            front()
+            if done() { return true }
+            if let e = target() { press(e) }
+            if Self.wait(1.5, done) { return true }
+        }
+        return false
+    }
+    private func front() {
+        let app = AXUIElementCreateApplication(pid)
+        let isFront = { Self.value(app, kAXFrontmostAttribute) as? Bool == true }
+        if isFront() { return }
+        AXUIElementSetAttributeValue(app, kAXFrontmostAttribute as CFString, kCFBooleanTrue)
+        _ = Self.wait(1, isFront)
+    }
+    private var form: AXUIElement? { first("AXDateTimeArea") }
+    /// Our own form never stays open: it would be in the way of the next request.
+    private func closeForm() -> String { _ = insist({ button("Cancel") }, until: { form == nil }); return "clock_failed" }
+
     /// Shows a page and waits for something that is only on it.
     private func page(_ name: String, _ ready: () -> Bool) -> Bool {
         guard let tab = first("AXRadioButton", name) else { return false }
-        if (Self.value(tab, kAXValueAttribute) as? NSNumber)?.intValue != 1 { press(tab) }
+        if !Self.isOn(Self.value(tab, kAXValueAttribute)) { press(tab) }
         return Self.wait(3, ready)
+    }
+
+    private func show(_ page: ClockAction.Page) -> String? {
+        let shown = { Self.isOn(first("AXRadioButton", page.rawValue).flatMap { Self.value($0, kAXValueAttribute) }) }
+        return self.page(page.rawValue, shown) ? nil : "clock_failed"
     }
 
     // MARK: - Stopwatch
@@ -123,6 +164,7 @@ struct ClockControl {
         for (i, wanted) in parts.enumerated() {
             func shown() -> Int? { wheels().dropFirst(i).first.flatMap { Self.value($0, kAXValueAttribute) as? String }.flatMap { Int($0.prefix { $0.isNumber }) } }
             for _ in 0..<3 where shown() != wanted {
+                front()
                 guard let wheel = wheels().dropFirst(i).first else { return "clock_failed" }
                 press(wheel)
                 type(String(wanted))
@@ -171,7 +213,7 @@ struct ClockControl {
             guard Self.role(e) == "AXButton", (Self.value(e, kAXIdentifierAttribute) as? String)?.hasPrefix("Alarm-") == true,
                   let time = ClockAction.Time(card: Self.name(e)) else { return nil }
             let toggle = Self.all(e).first { Self.role($0) == "AXCheckBox" }
-            return Card(element: e, time: time, toggle: toggle, on: (toggle.flatMap { Self.value($0, kAXValueAttribute) } as? NSNumber)?.intValue == 1)
+            return Card(element: e, time: time, toggle: toggle, on: toggle.map { Self.isOn(Self.value($0, kAXValueAttribute)) } ?? false)
         }
     }
     private func alarmsPage() -> Bool {
@@ -183,16 +225,13 @@ struct ClockControl {
     private func setAlarm(_ t: ClockAction.Time) -> String? {
         guard alarmsPage() else { return "clock_failed" }
         if let old = cards().first(where: { $0.time == t }) { return set(old, on: true) }
-        guard let add = first("AXMenuButton"), press(add), Self.wait(3, { first("AXDateTimeArea") != nil }), let field = first("AXDateTimeArea") else { return "clock_failed" }
+        guard insist({ first("AXMenuButton") }, until: { form != nil }), let field = form else { return "clock_failed" }
         let calendar = Calendar.current
-        guard let date = calendar.date(from: DateComponents(year: 2000, month: 1, day: 1, hour: t.hour, minute: t.minute)) else { return "clock_failed" }
+        guard let date = calendar.date(from: DateComponents(year: 2000, month: 1, day: 1, hour: t.hour, minute: t.minute)) else { return closeForm() }
         AXUIElementSetAttributeValue(field, kAXValueAttribute as CFString, date as CFDate)
         guard let shown = Self.value(field, kAXValueAttribute) as? Date, calendar.component(.hour, from: shown) == t.hour, calendar.component(.minute, from: shown) == t.minute,
-              let save = button("Save"), press(save), Self.wait(3, { cards().contains { $0.time == t && $0.on } }) else {
-            if let cancel = button("Cancel") { press(cancel) }
-            return "clock_failed"
-        }
-        return nil
+              insist({ button("Save") }, until: { form == nil }) else { return closeForm() }
+        return Self.wait(3, { cards().contains { $0.time == t && $0.on } }) ? nil : "clock_failed"
     }
 
     private func set(_ card: Card, on: Bool) -> String? {
@@ -223,7 +262,7 @@ struct ClockControl {
         let before = cards(), named = pick(which, before)
         guard let card = named.first else { return "no_alarm" }
         guard named.count == 1 else { return "which_alarm" }
-        guard press(card.element), Self.wait(3, { button("Delete") != nil }), let b = button("Delete"), press(b) else { return "clock_failed" }
-        return Self.wait(3, { first("AXDateTimeArea") == nil && cards().count < before.count }) ? nil : "clock_failed"
+        guard insist({ card.element }, until: { button("Delete") != nil }), insist({ button("Delete") }, until: { form == nil }) else { return closeForm() }
+        return Self.wait(3, { cards().count < before.count }) ? nil : "clock_failed"
     }
 }

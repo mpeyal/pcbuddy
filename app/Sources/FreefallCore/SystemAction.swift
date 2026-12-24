@@ -112,7 +112,7 @@ public enum SystemAction: Equatable, Sendable {
         if low.hasPrefix("quit ") { return .quit(app: String(rest.dropFirst(5))) }
         if low.hasPrefix("wallpaper ") { return .wallpaper(String(rest.dropFirst(10))) }
         let parts = low.split(separator: " ").map(String.init)
-        if ["alarm", "timer", "stopwatch"].contains(parts[0]) { return .some(ClockAction.parse(parts).map { .clock($0) }) }
+        if ["alarm", "timer", "stopwatch", "worldclock", "ring"].contains(parts[0]) { return .some(ClockAction.parse(parts).map { .clock($0) }) }
         if parts[0] == "volume" { return .some(Level.parse(Array(parts.dropFirst())).map { .volume($0) }) }
         if parts[0] == "brightness" { return .some(Level.parse(Array(parts.dropFirst())).map { .brightness($0) }) }
         return .some(nil)
@@ -120,7 +120,7 @@ public enum SystemAction: Equatable, Sendable {
 }
 
 /// `alarm 07:30`, `alarm 07:30 off`, `alarm all off`, `alarm delete`, `timer 0:10:00`
-/// (hours, minutes, seconds), `timer pause`, `stopwatch start`; see src/freefall/clock_words.py.
+/// (hours, minutes, seconds), `timer pause`, `stopwatch start`, `alarm show`, `ring stop`; see src/freefall/clock_words.py.
 public enum ClockAction: Equatable, Sendable {
     public enum Stopwatch: String, Sendable { case start, stop, reset, lap }
 
@@ -155,6 +155,12 @@ public enum ClockAction: Equatable, Sendable {
     /// `near`: said without am or pm.
     public enum Which: Equatable, Sendable { case only, all, at(Time), near(Time) }
 
+    /// The pages of Clock, by the names of their buttons.
+    public enum Page: String, Sendable { case worldClock = "World Clock", alarms = "Alarms", stopwatch = "Stopwatch", timers = "Timers" }
+
+    case show(Page)
+    /// The sound of a timer that ended, or of an alarm.
+    case stopRinging
     case stopwatch(Stopwatch)
     case timer(hours: Int, minutes: Int, seconds: Int)
     case timerPause, timerResume, timerCancel
@@ -166,7 +172,11 @@ public enum ClockAction: Equatable, Sendable {
 
     static func parse(_ words: [String]) -> ClockAction? {
         guard (2...3).contains(words.count) else { return nil }
+        if words.count == 2, words[1] == "show" {
+            return ["worldclock": Page.worldClock, "alarm": .alarms, "stopwatch": .stopwatch, "timer": .timers][words[0]].map { .show($0) }
+        }
         switch words[0] {
+        case "ring": return words == ["ring", "stop"] ? .stopRinging : nil
         case "stopwatch": return words.count == 2 ? Stopwatch(rawValue: words[1]).map { .stopwatch($0) } : nil
         case "timer":
             guard words.count == 2 else { return nil }

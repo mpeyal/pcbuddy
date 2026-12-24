@@ -7,7 +7,7 @@ this computer. Hands-free never starts with a cloud speech service.
   "Hey Freefall"                wakes it; from then on it takes commands
   "open Safari"                 runs while awake: it sounds like a command (audio/intent.py)
   "Hey Freefall, open Safari"   wakes it and runs, whatever follows the wake words
-  "stop"                        stops the running task; with nothing running, back to sleep
+  "stop"                        stops the running task, or the timer or alarm that rings; with neither, back to sleep
   "no, open Chrome"             replaces the running task; other requests wait for it
   "yes" / "no" / "press it"     answers a question Freefall is asking on screen (audio/answers.py);
                                 a new command there drops the question and runs instead
@@ -111,7 +111,30 @@ ANSWER_AFTER_S = 0.4  # an answer that began before the question could be read i
 # "No, open Chrome", "actually open Chrome": this one replaces the running task.
 _INSTEAD = re.compile(r"^(?:no|wait|actually|instead)\b[\s,.]*(?=\S)", re.I)
 _QUESTION_ECHO = re.compile(r"^.*\byes or no\b", re.I | re.S)
-_awake: dict[str, bool] = {}  # by data dir: a reconnect of the app keeps it awake, a new brain starts asleep
+_awake: dict[str, bool] = {}  # by data dir: a reconnect of the app keeps it awake
+AWAKE_KEPT_S = 600.0  # so does a restart this soon after the last request; else a new brain starts asleep
+
+
+def awake_path(config: Any) -> Path:
+    """Its age is the time since the last request; there is none while asleep."""
+    return switch_path(config).with_name("handsfree-awake")
+
+
+def was_awake(config: Any) -> bool:
+    try:
+        return 0 <= time.time() - awake_path(config).stat().st_mtime < AWAKE_KEPT_S
+    except OSError:
+        return False
+
+
+def keep_awake(config: Any, on: bool) -> None:
+    try:
+        if on:
+            awake_path(config).touch()
+        else:
+            awake_path(config).unlink(missing_ok=True)
+    except OSError:
+        pass  # then a restart starts asleep
 
 
 def wake(text: str) -> str | None:
@@ -314,12 +337,18 @@ class HandsFree:
 
     @property
     def awake(self) -> bool:
-        return _awake.get(str(self.cfg.data_dir), False)
+        key = str(self.cfg.data_dir)
+        if key not in _awake:
+            _awake[key] = was_awake(self.cfg)
+            if _awake[key]:
+                self.log("hands-free: still awake")
+        return _awake[key]
 
     @awake.setter
     def awake(self, on: bool) -> None:
         if on != self.awake:
             _awake[str(self.cfg.data_dir)] = on
+            keep_awake(self.cfg, on)
             self.log("hands-free: awake" if on else "hands-free: asleep")
 
     async def finished(self, status: str, text: str, instant: bool, spoke: bool) -> None:
@@ -649,6 +678,11 @@ class HandsFree:
         last = _SENTENCES.split(text.strip())[-1].strip(" .!?-")
         if self.awake and last != text and _END.match(last):
             text = last  # "- She's here. - Quit.": other talk, then the word on its own
+        # A ringing tone is understood as words too, often "Bye.", also before and after what is
+        # said over it: a "stop" in there counts, and else only clear commands do.
+        rings = sounds.ringing()
+        if self.awake and rings and any(is_stop(part) for part in _SENTENCES.split(text.strip())):
+            text = "stop"
         request = wake(text)
         named = request is not None
         if is_stop(text) or (request and is_stop(request)):
@@ -658,6 +692,11 @@ class HandsFree:
             if s.turn_busy() or any(side.busy for side in _sides(s)):
                 await s.stop()
                 self.sound("Pop")
+                if rings:
+                    await s.emit("handsfree.heard", text="")
+            elif rings and (self.awake or named):
+                self.sound("Pop")
+                await s.emit("handsfree.heard", text="")  # the app stops what rings; no reason to sleep
             elif self.awake and time.monotonic() - self.ended < STOPPED_S:
                 self.sound("Pop")
                 await s.emit("handsfree.heard", text="")
@@ -688,6 +727,9 @@ class HandsFree:
             if almost(words) and started >= asked + ANSWER_AFTER_S:
                 await self.tell("Please say yes or no.")
                 return
+        if rings and not named and _SLEEP.match(words):
+            self.ignored("something rings")
+            return
         if (named or self.awake) and _SLEEP.match(words):
             self.armed_until = 0.0
             self.drop_held()
@@ -711,7 +753,7 @@ class HandsFree:
         elif request is None:
             clear = not self.others_heard or (after_own and self.others_heard == "own")
             if self.awake and setting(self.cfg) == "on" and clear:
-                request = command(text, following=started < self.follow_until or s.turn_busy())
+                request = command(text, following=(started < self.follow_until or s.turn_busy()) and not rings)
                 if request is None and any(side.asked(text) for side in _sides(s)):
                     request = text.strip()
             if request is None:
@@ -741,6 +783,8 @@ class HandsFree:
 
     async def act(self, request: str, named: bool = True) -> None:
         s = self.session
+        if self.awake:
+            keep_awake(self.cfg, True)
         self.sound("Tink")
         if s.turn_busy():
             instead = _INSTEAD.match(request)
