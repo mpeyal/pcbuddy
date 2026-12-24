@@ -33,9 +33,11 @@ for p in pptx lxml xlsxwriter; do rsync -a --delete --exclude __pycache__ "$VEND
 find "$SITE/lxml" -name '*.so' -exec codesign --force --sign - {} +
 "$NEW/Contents/Resources/brain/python/bin/python3" -I -m compileall -q -f --invalidation-mode unchecked-hash "$SITE/freefall"
 
-# The name, and what macOS shows when it asks for a permission. The bundle id
-# and the executable stay the same, so the permissions given before still count.
+# The name, and what macOS shows when it asks for a permission. Buddy has its own
+# bundle id, always the same: its permissions and settings survive a rebuild and a new
+# install, and it shares none with the original Freefall. (BUDDY_ID: only for trying the setup.)
 P="$NEW/Contents/Info.plist"; set_plist() { /usr/libexec/PlistBuddy -c "Set :$1 $2" "$P" 2>/dev/null || /usr/libexec/PlistBuddy -c "Add :$1 string $2" "$P"; }
+set_plist CFBundleIdentifier "${BUDDY_ID:-ai.freefall.personal}"
 set_plist CFBundleName Buddy
 set_plist CFBundleDisplayName Buddy
 set_plist NSHumanReadableCopyright "Made from Freefall, MIT License, Copyright (c) 2026 Freefall contributors"

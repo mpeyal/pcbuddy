@@ -30,7 +30,7 @@ unchanged, checked against its official checksum). Apple's developer tools are n
 ### 1. Download
 
 On github.com, signed in as **mpeyal**, open this repository, click the green **Code**
-button, then **Download ZIP** (about 180 MB).
+button, then **Download ZIP** (about 110 MB).
 
 ### 2. One command
 
@@ -44,7 +44,8 @@ It does everything, step by step, and says what it is doing:
 - **Claude Code:** installed with Anthropic's installer. When a browser page opens,
   sign in with **your own** Claude account.
 - **Buddy:** puts the code in `~/freefall-personal`, unpacks Freefall 0.3.0, puts the ready-built
-  Buddy in it, adds it to Applications, turns hands-free on, and starts it.
+  Buddy in it, downloads the speech model that hears you (about 240 MB, it runs on this
+  Mac), adds Buddy to Applications, turns hands-free on, and starts it.
   Claude is already chosen; there is no other sign-in.
 
 If something goes wrong it stops and says what to do; then run the same line again.
@@ -63,8 +64,7 @@ On the first start, go through Buddy's short setup and click **Continue**.
 
 ### 4. Try it
 
-Say **"Hey Buddy, open Safari"**. The very first time, the speech model downloads by itself
-(about 240 MB), so the first answer takes a little longer.
+Say **"Hey Buddy, open Safari"**.
 
 To use another model later: Buddy's icon in the menu bar → **Settings** (gear) → **Models**.
 

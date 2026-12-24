@@ -16,8 +16,9 @@ echo "Apple chip, macOS $(sw_vers -productVersion): ok"
 
 # 1. The code goes to ~/freefall-personal/src, then this goes on from there.
 if [ "$HERE" != "$SRC" ]; then
-  [ -e "$SRC" ] && stop "$SRC already exists. To set up from this download instead, rename that folder, then run this again."
-  mkdir -p "$ROOT" && ditto "$HERE" "$SRC" || stop "Could not copy the code to $SRC"
+  # A setup that stopped half-way is started again with the same line.
+  [ -e "$SRC" ] && [ ! -e "$ROOT/.setup-unfinished" ] && stop "$SRC already exists. To repair Buddy, run: sh \"$SRC/personal/setup.sh\"   To set up from this download instead, rename that folder, then run this again."
+  mkdir -p "$ROOT" && touch "$ROOT/.setup-unfinished" && ditto "$HERE" "$SRC" || stop "Could not copy the code to $SRC"
   echo "Code copied to $SRC"
   exec sh "$SRC/personal/setup.sh"
 fi
@@ -77,12 +78,28 @@ if pgrep -f "$APP/Contents/MacOS/Freefall" >/dev/null; then osascript -e 'quit a
 codesign --verify --deep --strict "$APP" || stop "The built app's signature does not check out."
 echo "Built $APP"
 
-# 6. Applications, hands-free on, start.
+# 6. The speech model that hears "Hey Buddy". Speech is turned into text on this Mac.
+# Only when none was ever chosen: a choice made in Settings > Voice stays.
+ID="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$APP/Contents/Info.plist")"
+if ! defaults read "$ID" speechModel >/dev/null 2>&1; then
+  say "Getting the speech model (about 240 MB, only once)"
+  speech() { "$APP/Contents/Resources/brain/python/bin/python3" -I -B -m freefall.cli speech-model "$@"; }
+  speech status 2>/dev/null | grep -q '^whisper:small ready' || speech install whisper:small | while read -r what value; do
+    case "$what" in progress) printf '\r%s %%  ' "$(echo "$value" | awk '{print int($1 * 100)}')" ;; error) printf '\n%s\n' "$value" ;; esac
+  done
+  speech status 2>/dev/null | grep -q '^whisper:small ready' || stop "The speech model did not download. Check the internet connection and run this again."
+  defaults write "$ID" speechModel whisper:small
+  defaults read "$ID" voiceLanguage >/dev/null 2>&1 || defaults write "$ID" voiceLanguage en
+  printf '\nSpeech model: ready\n'
+fi
+
+# 7. Applications, hands-free on, start.
 if [ "${BUDDY_NO_LINK:-}" != 1 ]; then
   if [ -L /Applications/Buddy.app ] || [ ! -e /Applications/Buddy.app ]; then
     ln -sfn "$APP" /Applications/Buddy.app && echo "In Applications: Buddy"
   else echo "Another Buddy.app is in Applications; left as it is. Open $APP instead."; fi
 fi
 mkdir -p "$HOME/.freefall"; [ -f "$HOME/.freefall/handsfree" ] || printf on > "$HOME/.freefall/handsfree"
+rm -f "$ROOT/.setup-unfinished"
 [ "${BUDDY_NO_OPEN:-}" = 1 ] || open "$APP"
 say "Done. Allow what macOS asks for (Accessibility, Screen Recording, Microphone), then say \"Hey Buddy\"."
