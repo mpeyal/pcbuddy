@@ -479,6 +479,9 @@ RECOVERY_HINTS = {
     "discard anything: tell the user with say which.",
     "not_in_dock": "the Dock keeps no app of that name, so there is nothing to remove. An app that is open shows there until it is closed. Tell the user with say.",
     "dock_failed": "the Dock did not take the change. By hand: right-click the app's icon in the Dock, Options, Keep in Dock or Remove from Dock.",
+    "no_disks": "no setup disk is open, so there is nothing to eject. Nothing is left to do.",
+    "no_disk": "no open setup disk has that name. A USB or other drive: click the eject sign next to its name in a Finder window. If it is not there, tell the user with say.",
+    "disk_in_use": "a setup disk is still in use, usually because the app was opened from the disk and not from Applications. Do not force it: tell the user with say.",
     "no_setup": "there is no setup file of that name in Downloads or on the desktop. Look for the app in the App Store or on its maker's "
     'own web site, nowhere else, and download it there; then write open "system install <name>". Never type a password: tell the user with say.',
     "setup_by_hand": "its setup file is open in Finder now and needs a person's look: a licence, more than one app, or an installer of its own. "

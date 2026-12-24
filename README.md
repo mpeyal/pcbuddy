@@ -93,6 +93,7 @@ Things it does at once, without waiting for Claude:
 | "close all the apps", "quit Grammarly from the menu bar" | Finder and Terminal stay open; an app with unsaved work asks you first |
 | "add Safari to the dock", "remove Maps from the dock", "open Notes from the dock" | the Dock |
 | "install ParrotReady", "install the app I just downloaded" | from its setup file (.dmg or .pkg) in Downloads or on the desktop. Only apps that Apple's own check accepts; a password or a licence stays yours |
+| "eject all setup files", "eject all unnecessary files", "eject ParrotReady" | closes the setup disks on the desktop; USB drives, disks in use and the `.dmg` files stay |
 | "volume up", "mute", "brightness 50" | sound and screen |
 | "set a timer for 10 minutes", "set an alarm for 7:30", "start the stopwatch", "open my alarms", "stop ringing" | Clock. A timer that ends rings for two seconds, then stops by itself; an alarm rings until you stop it |
 

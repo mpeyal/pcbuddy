@@ -40,5 +40,20 @@ import Testing
     func parse(_ s: String) -> SystemAction? { SystemAction.parse("system " + s) ?? nil }
     #expect(parse("install") == .install(nil) && parse("install Parrot Ready") == .install("Parrot Ready"))
     #expect(parse("dock add Safari") == .dockAdd(app: "Safari") && parse("dock remove Microsoft Word") == .dockRemove(app: "Microsoft Word"))
+    #expect(parse("eject all") == .eject(nil) && parse("eject Parrot Ready") == .eject("Parrot Ready") && parse("eject") == nil)
     #expect(parse("quit all") == .quitAll && parse("quit Allegro") == .quit(app: "Allegro") && parse("dock settings") != nil && parse("dock") == nil)
+}
+
+@Test func openDiskImages() throws {
+    func image(_ mounts: [String], _ writable: Bool?) -> [String: Any] {
+        var d: [String: Any] = ["image-path": "/x.dmg", "system-entities": [["dev-entry": "/dev/disk4"]] + mounts.map { ["dev-entry": "/dev/disk4s1", "mount-point": $0] }]
+        if let writable { d["writeable"] = writable }
+        return d
+    }
+    let info: [String: Any] = ["images": [image(["/Volumes/ParrotReady 1.6"], false), image(["/Volumes/Mine"], true), image([], false),
+                                          image(["/Library/Developer/CoreSimulator/Volumes/iOS"], false), image(["/Volumes/Odd"], nil)]]
+    let data = try PropertyListSerialization.data(fromPropertyList: info, format: .xml, options: 0)
+    // An image that does not say so counts as writable: it may hold the user's own files.
+    #expect(OpenImage.list(data) == [OpenImage(mount: "/Volumes/ParrotReady 1.6", writable: false), OpenImage(mount: "/Volumes/Mine", writable: true), OpenImage(mount: "/Volumes/Odd", writable: true)])
+    #expect(OpenImage.list(Data()).isEmpty)
 }

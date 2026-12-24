@@ -42,6 +42,7 @@ enum SystemControl {
             left.activate()  // its question is in front
             return "some_open"
         case .install(let name): return AppInstaller().run(name)
+        case .eject(let name): return SetupDisks().run(name)
         case .dockAdd(let name):
             let running = WindowControl.app(name)?.bundleURL?.path
             guard let app = running ?? path(name) else { return "not_running" }  // no such app: see Executor.performSystem

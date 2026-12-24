@@ -1,8 +1,8 @@
 """Apps themselves by voice, without a model: "install ParrotReady" (from its setup
 file in Downloads), "add Safari to the dock", "remove Maps from the dock", "open Notes
-from the dock", "quit Grammarly from the menu bar", "close all the apps". The words
+from the dock", "quit Grammarly from the menu bar", "close all the apps", "eject all setup files". The words
 become `system ...` names, which the Mac app carries out (FreefallClient/AppInstaller.swift,
-DockControl.swift, SystemControl.swift). None: not this, the model reads it."""
+DockControl.swift, SetupDisks.swift, SystemControl.swift). None: not this, the model reads it."""
 
 from __future__ import annotations
 
@@ -47,6 +47,22 @@ _NOT_SETUP = re.compile(
     re.I,
 )
 
+# "Eject all setup files": the disks that opened setup files leave on the desktop. "Inject",
+# "reject": heard for it. "All disks" may mean a USB drive too: the model reads that.
+_EJECT = r"(?:eject|inject|reject|e-ject|unmount)"
+_USELESS = r"(?:unnecessary|unneeded|unused|useless|un\s?wanted|extra|old)"
+_KIND = rf"(?:{_DMG}|set\s?-?up|installer|installation|install|disk\s+image)s?"
+_THINGS = r"(?:files?|disks?|discs?|drives?|images?|volumes?|apps?|icons?|things|stuff)"
+_EACH = r"(?:(?:all|every|of|any|the|my|these|those|open|opened|mounted|other)\s+)*"
+_ON = r"(?:\s+(?:from|on|in)\s+(?:the\s+|my\s+)?(?:desktop|mac(?:book)?|computer|finder|screen))?(?:\s+(?:please|now))*"
+_EJECT_ALL = re.compile(
+    rf"^(?:{_EJECT}|close)\s+{_EACH}(?:{_USELESS}\s+)?{_KIND}(?:\s+{_THINGS})?{_ON}$|^{_EJECT}\s+{_EACH}{_USELESS}\s+{_THINGS}{_ON}$|^{_EJECT}\s+(?:all|every)\s+(?:(?:of|the|my)\s+)*files?{_ON}$", re.I
+)
+_EJECT_ONE = re.compile(rf"^{_EJECT}\s+(?:(?:the|my)\s+)?(?P<app>[\w.&+' -]{{2,40}}?)(?:\s+{_KIND})?(?:\s+(?:file|disk|disc|image|volume))?{_ON}$", re.I)
+_NOT_DISK = re.compile(
+    r"\b(?:it|this|that|these|those|them|all|every\w*|any\w*|and|then|or|but|except|disks?|discs?|drives?|usb|cds?|dvds?|sd|card|stick|flash|external|hard|phone|iphone|ipad|camera|backup|time\s+machine|volumes?|files?|folder)\b", re.I
+)
+
 
 def _app(m: re.Match[str], no: re.Pattern[str]) -> str | None:
     found = m.groupdict()
@@ -68,6 +84,11 @@ def match(text: str) -> str | None:
         if m := pattern.match(s):
             app = _app(m, _NOT_APP)
             return f"system {name} {app}" if app else None
+    if _EJECT_ALL.match(s):
+        return "system eject all"
+    if m := _EJECT_ONE.match(s):
+        app = _app(m, _NOT_DISK)
+        return f"system eject {app}" if app else None
     if _NEWEST.match(s):
         return "system install"
     for pattern in (_NAMED, _SET_UP):

@@ -1437,6 +1437,9 @@ class Session:
         "some_open": "some apps are still open. They may be asking you about unsaved work",
         "not_in_dock": "the Dock does not keep an app of that name",
         "dock_failed": "the Dock did not take the change",
+        "no_disks": "no setup disk is open",
+        "no_disk": "no open setup disk has that name",
+        "disk_in_use": "a setup disk is still in use; close the app that was opened from it, then try again",
         "no_setup": "there is no setup file of that name in Downloads",
         "setup_by_hand": "its setup file is open now and needs your look",
         "setup_installer": "Apple's Installer is open now; go on there",
@@ -1479,7 +1482,7 @@ class Session:
         return instant.pointer_in_frame(p["x"], p["y"], frame, self.displays) if p else None
 
     # What a direct command could not do, but Claude can by looking at the screen.
-    BY_HAND = {"clock_failed", "clock_busy", "no_stopwatch", "no_ring", "window_failed", "unknown_app", "dock_failed", "no_setup", "setup_by_hand", "setup_installer"}
+    BY_HAND = {"clock_failed", "clock_busy", "no_stopwatch", "no_ring", "window_failed", "unknown_app", "dock_failed", "no_disk", "no_setup", "setup_by_hand", "setup_installer"}
 
     async def run_instant(self, t, intent, decider=None):
         """The matched lines go through the same safety gate, mode checks and

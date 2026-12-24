@@ -18,6 +18,8 @@ public enum SystemAction: Equatable, Sendable {
     case quitAll
     /// From a setup file; nil: the newest one.
     case install(String?)
+    /// Closes the disks of opened setup files; nil: all of them.
+    case eject(String?)
     case dockAdd(app: String), dockRemove(app: String)
     case window(WindowAction, app: String?)
 
@@ -108,6 +110,7 @@ public enum SystemAction: Equatable, Sendable {
         case "unmute": return .mute(false)
         case "quit all": return .quitAll
         case "install": return .install(nil)
+        case "eject all": return .eject(nil)
         default: break
         }
         if low.hasSuffix(" settings") { return .some(panes[String(low.dropLast(9))].map { .settings(pane: $0) }) }
@@ -116,6 +119,7 @@ public enum SystemAction: Equatable, Sendable {
             guard parts.count > 1, let what = WindowAction(rawValue: parts[1].lowercased()) else { return .some(nil) }
             return .window(what, app: parts.count > 2 ? parts[2] : nil)
         }
+        if low.hasPrefix("eject ") { return .eject(String(rest.dropFirst(6))) }
         if low.hasPrefix("install ") { return .install(String(rest.dropFirst(8))) }
         if low.hasPrefix("dock add ") { return .dockAdd(app: String(rest.dropFirst(9))) }
         if low.hasPrefix("dock remove ") { return .dockRemove(app: String(rest.dropFirst(12))) }

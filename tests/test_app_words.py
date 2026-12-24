@@ -27,6 +27,17 @@ SAID = [
     ("quit Grammarly Desktop from the menu bar", "quit Grammarly Desktop"),
     ("close OneDrive from the tray", "quit OneDrive"),
     ("quit Music from the dock", "quit Music"),
+    ("Eject all setup files.", "eject all"),
+    ("eject all the set up files", "eject all"),
+    ("eject all unnecessary files", "eject all"),
+    ("eject all the unnecessary setup files from my desktop", "eject all"),
+    ("Eject the setup disks", "eject all"),
+    ("eject all files", "eject all"),
+    ("Inject all setup files.", "eject all"),
+    ("eject all DMG files", "eject all"),
+    ("close all setup files", "eject all"),
+    ("Eject ParrotReady.", "eject ParrotReady"),
+    ("eject the Duolingo setup disk", "eject Duolingo"),
     ("Close all the apps.", "quit all"),
     ("quit every app", "quit all"),
     ("close all open apps on my Mac", "quit all"),
@@ -46,7 +57,7 @@ def test_understood_without_a_model(said, want):
     "said",
     ["set up a meeting", "install updates", "install the update", "install python", "install numpy with pip", "install the printer", "set up my printer",
      "add a title to the doc", "add Safari and Firefox to the dock", "put it in the dock", "remove the last slide", "close all windows", "close all tabs",
-     "install it", "install Zoom and open it", "close everything", "add Sam to the group", "How do I install Zoom?", "I will install the washing machine tomorrow"],
+     "install it", "install Zoom and open it", "eject the USB drive", "eject all disks", "eject everything", "eject it", "delete all setup files", "close all files", "eject my external drive", "close everything", "add Sam to the group", "How do I install Zoom?", "I will install the washing machine tomorrow"],
 )
 def test_left_to_the_model(said):
     assert app_words.match(said) is None and app_words.opens(said) is None
@@ -77,8 +88,8 @@ def test_a_model_may_install_or_close_all_only_when_the_user_said_so():
 
 
 def test_every_error_has_its_words():
-    errors = {k for k in Session.INSTANT_ERRORS if k.startswith("setup_")} | {"some_open", "not_in_dock", "dock_failed", "no_setup"}
-    assert len(errors) == 12 and all(RECOVERY_HINTS.get(k) for k in errors)
-    assert {"no_setup", "setup_by_hand", "setup_installer", "dock_failed"} <= Session.BY_HAND
+    errors = {k for k in Session.INSTANT_ERRORS if k.startswith("setup_")} | {"no_disk", "no_disks", "disk_in_use", "some_open", "not_in_dock", "dock_failed", "no_setup"}
+    assert len(errors) == 15 and all(RECOVERY_HINTS.get(k) for k in errors)
+    assert {"no_disk", "no_setup", "setup_by_hand", "setup_installer", "dock_failed"} <= Session.BY_HAND
     # What Apple's check refuses is never tried another way.
     assert not {"setup_untrusted", "setup_other", "setup_blocked"} & Session.BY_HAND

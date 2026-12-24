@@ -69,3 +69,19 @@ public enum DockTiles {
         return rest
     }
 }
+
+/// A disk image that is open, from `hdiutil info -plist`.
+public struct OpenImage: Equatable {
+    public let mount: String
+    public let writable: Bool
+
+    /// Only what Finder shows (in /Volumes): macOS keeps images of its own elsewhere.
+    public static func list(_ plist: Data) -> [OpenImage] {
+        let root = (try? PropertyListSerialization.propertyList(from: plist, format: nil)) as? [String: Any]
+        return ((root?["images"] as? [[String: Any]]) ?? []).flatMap { image -> [OpenImage] in
+            let writable = image["writeable"] as? Bool ?? true
+            return ((image["system-entities"] as? [[String: Any]]) ?? []).compactMap { $0["mount-point"] as? String }
+                .filter { $0.hasPrefix("/Volumes/") }.map { OpenImage(mount: $0, writable: writable) }
+        }
+    }
+}
