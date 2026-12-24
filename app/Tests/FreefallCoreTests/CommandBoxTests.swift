@@ -180,3 +180,26 @@ private func floating(_ size: CGSize, on visible: CGRect) -> CGRect {
     #expect(!ShortcutRules.allowed(Shortcut(keyCode: 53, modifiers: [.control]), others: []))  // Esc
     #expect(!ShortcutRules.allowed(Shortcut("cmd+space")!, others: []))  // Spotlight
 }
+
+@Test func anUnusedBoxGoesAfterTenSeconds() {
+    let box = CGRect(x: 900, y: 300, width: 370, height: 600), away = CGPoint(x: 100, y: 100), inside = CGPoint(x: 1000, y: 500)
+    var idle = CommandBox.Idle(at: 100, pointer: away)
+    func over(_ t: Double, _ pointer: CGPoint, busy: Bool = false) -> Bool { idle.isOver(at: t, pointer: pointer, frame: box, busy: busy) }
+    #expect(!over(109.5, away))
+    #expect(over(110, away))
+
+    // The pointer moves over it: use. It only rests there, or moves elsewhere: not.
+    idle = CommandBox.Idle(at: 100, pointer: away)
+    #expect(!over(108, inside))
+    #expect(!over(117, inside))
+    #expect(over(118, inside))
+    idle = CommandBox.Idle(at: 100, pointer: inside)
+    #expect(over(110, away))
+
+    // Words not sent yet, or a key or a click.
+    idle = CommandBox.Idle(at: 100, pointer: away)
+    #expect(!over(160, away, busy: true))
+    #expect(!over(169, away))
+    idle.use(at: 169)
+    #expect(!over(178, away) && over(179, away))
+}

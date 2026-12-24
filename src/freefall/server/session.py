@@ -1434,6 +1434,18 @@ class Session:
         "window_failed": "the window did not change",
         "no_timer": "no timer is running",
         "no_ring": "nothing is ringing",
+        "some_open": "some apps are still open. They may be asking you about unsaved work",
+        "not_in_dock": "the Dock does not keep an app of that name",
+        "dock_failed": "the Dock did not take the change",
+        "no_setup": "there is no setup file of that name in Downloads",
+        "setup_by_hand": "its setup file is open now and needs your look",
+        "setup_installer": "Apple's Installer is open now; go on there",
+        "setup_untrusted": "Apple's check does not accept this app, so it was not installed",
+        "setup_same": "it is installed already, in this version or a newer one",
+        "setup_running": "it is open now; close it first, then install the new version",
+        "setup_other": "another app of that name is installed already",
+        "setup_blocked": "macOS did not let Buddy replace the old version; allow it in Privacy & Security > App Management",
+        "setup_failed": "it could not be copied to Applications",
         "no_stopwatch": "the stopwatch is not running",
         "no_volume": "this speaker or screen has its own volume control",
         "no_brightness": "this screen has its own brightness control",
@@ -1467,7 +1479,7 @@ class Session:
         return instant.pointer_in_frame(p["x"], p["y"], frame, self.displays) if p else None
 
     # What a direct command could not do, but Claude can by looking at the screen.
-    BY_HAND = {"clock_failed", "clock_busy", "no_stopwatch", "no_ring", "window_failed", "unknown_app"}
+    BY_HAND = {"clock_failed", "clock_busy", "no_stopwatch", "no_ring", "window_failed", "unknown_app", "dock_failed", "no_setup", "setup_by_hand", "setup_installer"}
 
     async def run_instant(self, t, intent, decider=None):
         """The matched lines go through the same safety gate, mode checks and

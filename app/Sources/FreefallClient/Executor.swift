@@ -952,10 +952,13 @@ public final class Executor {
 
     /// Replaceable in tests: a test must never restart the Mac.
     lazy var performSystem: (SystemAction) -> String? = { [unowned self] action in
-        let failed = SystemControl.run(action) { name in
+        let failed = SystemControl.run(action, file: { name in
             guard case .file(let path)?? = self.resolved(name), OpenTarget.pictures.contains((path as NSString).pathExtension.lowercased()) else { return nil }
             return path
-        }
+        }, app: { name in
+            guard case .app(let path)?? = self.resolved(name) else { return nil }
+            return path
+        })
         // "close fire trucks": no app has that name, so it was misheard, and the model reads it.
         if failed == "not_running", let name = action.appName {
             guard case .app?? = self.resolved(name) else { return "unknown_app" }

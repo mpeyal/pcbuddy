@@ -34,7 +34,7 @@ import unicodedata
 from dataclasses import dataclass
 from urllib.parse import quote_plus
 
-from . import clock_words, window_words
+from . import app_words, clock_words, window_words
 from .act.keys import parse_combo
 from .platforms import resolve_platform
 from .commands import MAX_TYPE_CHARS, quote
@@ -318,7 +318,7 @@ def quits(s: str) -> str | None:
 
 
 def _system(s: str) -> str | None:
-    if found := _level(s) or clock_words.match(s) or window_words.match(s):
+    if found := _level(s) or clock_words.match(s) or app_words.match(s) or window_words.match(s):
         return found
     if app := quits(s):
         return f"system quit {app}"
@@ -447,6 +447,8 @@ def match(
     if not any(q in s for q in "\"“”‘«»"):
         if (platform or "macos") == "macos" and (name := _system(s)):
             return Intent("open", text=name)
+        if docked := app_words.opens(s):
+            return match(f"open {docked}", platform=platform, app=app)
         if _SLIDES_END.match(s):
             return Intent("open", text="slideshow stop")
         m = _SLIDES.match(s)

@@ -14,11 +14,16 @@ public enum SystemAction: Equatable, Sendable {
     case mute(Bool)
     case clock(ClockAction)
     case quit(app: String)
+    /// Every open app but Finder and Terminal.
+    case quitAll
+    /// From a setup file; nil: the newest one.
+    case install(String?)
+    case dockAdd(app: String), dockRemove(app: String)
     case window(WindowAction, app: String?)
 
     public var appName: String? {
         switch self {
-        case .quit(let app): return app
+        case .quit(let app), .dockAdd(let app): return app
         case .window(_, let app): return app
         default: return nil
         }
@@ -101,6 +106,8 @@ public enum SystemAction: Equatable, Sendable {
         case "shut down": return .shutDown
         case "mute": return .mute(true)
         case "unmute": return .mute(false)
+        case "quit all": return .quitAll
+        case "install": return .install(nil)
         default: break
         }
         if low.hasSuffix(" settings") { return .some(panes[String(low.dropLast(9))].map { .settings(pane: $0) }) }
@@ -109,6 +116,9 @@ public enum SystemAction: Equatable, Sendable {
             guard parts.count > 1, let what = WindowAction(rawValue: parts[1].lowercased()) else { return .some(nil) }
             return .window(what, app: parts.count > 2 ? parts[2] : nil)
         }
+        if low.hasPrefix("install ") { return .install(String(rest.dropFirst(8))) }
+        if low.hasPrefix("dock add ") { return .dockAdd(app: String(rest.dropFirst(9))) }
+        if low.hasPrefix("dock remove ") { return .dockRemove(app: String(rest.dropFirst(12))) }
         if low.hasPrefix("quit ") { return .quit(app: String(rest.dropFirst(5))) }
         if low.hasPrefix("wallpaper ") { return .wallpaper(String(rest.dropFirst(10))) }
         let parts = low.split(separator: " ").map(String.init)

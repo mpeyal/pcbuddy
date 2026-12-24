@@ -19,6 +19,22 @@ enum WindowControl {
         return SystemAction.openApp(name, in: apps.map { $0.localizedName ?? "" }).map { apps[$0] }
     }
 
+    /// An app that shows only in the menu bar, by the name of the app in Applications it belongs
+    /// to ("OneDrive" for the helper inside it). Never a part of macOS.
+    static func menuBarApp(_ name: String) -> NSRunningApplication? {
+        func owner(_ a: NSRunningApplication) -> String? {
+            guard let path = a.bundleURL?.path, let r = path.range(of: #"^(/Applications|/Users/[^/]+/Applications)/([^/]+/)?[^/]+\.app"#, options: .regularExpression) else { return nil }
+            return String(path[r])
+        }
+        let all = NSWorkspace.shared.runningApplications.filter { a in
+            a.activationPolicy == .accessory && !a.isTerminated && a != .current && !(a.bundleIdentifier ?? "").hasPrefix("com.apple.") && owner(a) != nil
+        }
+        let owners = Array(Set(all.compactMap(owner))).sorted()
+        guard let i = SystemAction.openApp(name, in: owners.map { (($0 as NSString).lastPathComponent as NSString).deletingPathExtension }) else { return nil }
+        let mine = all.filter { owner($0) == owners[i] }
+        return mine.first { $0.bundleURL?.path == owners[i] } ?? mine.first
+    }
+
     static func run(_ what: SystemAction.WindowAction, app name: String?) -> String? {
         if ClockControl.locked { return "screen_locked" }
         if what == .desktop {

@@ -413,7 +413,9 @@ class WireSink(Executor):
             # after recovery this line still belongs to its pre-hold frame.
             return ExecResult(cmd, error=s.held_message())
         s.sent_cmd_id = s.cmd_id
-        reply = await s.request(s.cmd_id, "computer.commands", 30, cmds=[item])
+        # A big app takes a while to be checked and copied.
+        patience = 240 if cmd.verb == "open" and str(cmd.args.get("text", "")).lower().startswith("system install") else 30
+        reply = await s.request(s.cmd_id, "computer.commands", patience, cmds=[item])
         if not reply or reply.get("ok") is not True:
             return ExecResult(cmd, error=(reply or {}).get("error") or "no acknowledgement")
         if cmd.verb in MUTATING:
@@ -473,6 +475,22 @@ RECOVERY_HINTS = {
     "no_window": "that app has no window open. Do not look for it: open the app if a window is needed.",
     "window_failed": "the window did not change. Look, and use its own buttons or the Window menu.",
     "no_timer": "no timer is running. Tell the user with say.",
+    "some_open": "every app was told to quit, and some are still open: they may be asking the user about unsaved work. Do not "
+    "discard anything: tell the user with say which.",
+    "not_in_dock": "the Dock keeps no app of that name, so there is nothing to remove. An app that is open shows there until it is closed. Tell the user with say.",
+    "dock_failed": "the Dock did not take the change. By hand: right-click the app's icon in the Dock, Options, Keep in Dock or Remove from Dock.",
+    "no_setup": "there is no setup file of that name in Downloads or on the desktop. Look for the app in the App Store or on its maker's "
+    'own web site, nowhere else, and download it there; then write open "system install <name>". Never type a password: tell the user with say.',
+    "setup_by_hand": "its setup file is open in Finder now and needs a person's look: a licence, more than one app, or an installer of its own. "
+    "Look and go on by hand. Never agree to a licence and never type a password: tell the user with say to do that.",
+    "setup_installer": "Apple's Installer is open with it now. Click Continue and Install there. Never agree to a licence and never type a password: "
+    "tell the user with say to do that.",
+    "setup_untrusted": "Apple's check does not accept this app, so it was not installed. Do not try another way: tell the user with say.",
+    "setup_same": "it is installed already, in this version or a newer one. Nothing is left to do.",
+    "setup_running": "it is open. The user has to close it before the newer version can be installed: tell them with say.",
+    "setup_other": "another app of that name is installed, from another maker. Do not replace it: tell the user with say.",
+    "setup_blocked": "macOS did not let Buddy replace the old version. The user can allow it in System Settings > Privacy & Security > App Management: tell them with say.",
+    "setup_failed": "it could not be copied to Applications. Tell the user with say; the disk may be full.",
     "no_ring": "no timer or alarm of Clock rings now. The sound may come from a video, music or a call: look for it.",
     "no_stopwatch": "the stopwatch is not running. If a timer is running the user may mean that: use the timer lines. Else tell the user with say.",
     "typing_unverified": "some of the text may be in the field, perhaps in the wrong order. Look at it first; "
@@ -645,7 +663,7 @@ class SessionBrain(Brain):
                 )
         if assessed.action == "confirm" and cmd.verb == "open" and user_said_quit(cmd.args.get("text", ""), self.request()):
             self.gate.quit_ok = cmd
-            assessed = Verdict("allow", "the user asked to close it", assessed.risk, assessed.decision_ms, assessed.backend)
+            assessed = Verdict("allow", "the user asked for it", assessed.risk, assessed.decision_ms, assessed.backend)
         if assessed.action == "confirm" and assessed.reason == MULTILINE_REASON and not self.executor.s.local:
             # Lines of text in a document, and pasted code, press no button and send nothing.
             until = time.monotonic() + FOCUS_WAIT_S

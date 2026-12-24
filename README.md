@@ -80,6 +80,7 @@ To use another model later: Buddy's icon in the menu bar → **Settings** (gear)
 - **Stop a task:** "stop". **Put it to sleep:** "stop" again, or "quit".
 - **Questions:** when Buddy asks before something risky, answer "yes", "no" or "press it".
 - **Without voice:** hold **Control + Space** while you speak.
+- **Buddy's panel** (top right) closes by itself after 10 seconds, unless you are using it.
 
 Things it does at once, without waiting for Claude:
 
@@ -89,6 +90,9 @@ Things it does at once, without waiting for Claude:
 | "close Firefox", "close this window" | quits the app or closes the window |
 | "minimize Safari", "maximize it", "make it full screen", "exit full screen" | windows |
 | "put Word on the left", "hide Safari", "show the desktop", "bring it back" | |
+| "close all the apps", "quit Grammarly from the menu bar" | Finder and Terminal stay open; an app with unsaved work asks you first |
+| "add Safari to the dock", "remove Maps from the dock", "open Notes from the dock" | the Dock |
+| "install ParrotReady", "install the app I just downloaded" | from its setup file (.dmg or .pkg) in Downloads or on the desktop. Only apps that Apple's own check accepts; a password or a licence stays yours |
 | "volume up", "mute", "brightness 50" | sound and screen |
 | "set a timer for 10 minutes", "set an alarm for 7:30", "start the stopwatch", "open my alarms", "stop ringing" | Clock. A timer that ends rings for two seconds, then stops by itself; an alarm rings until you stop it |
 

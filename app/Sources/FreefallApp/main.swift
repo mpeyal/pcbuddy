@@ -162,6 +162,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     /// (under the menu bar, behind the notch, past an edge), the floating
     /// window opens on that screen instead (public #1007, #854).
     func showCommandBox() {
+        closeBoxWhenUnused()
         guard !popover.isShown else { return }
         if let p = commandPanel, p.isVisible {  // already open, maybe because the popover did not fit
             p.makeKeyAndOrderFront(nil)
@@ -234,12 +235,45 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     /// when the window closes.
     private var panelWatch: [NSObjectProtocol] = []
 
+    private var boxIdle = CommandBox.Idle(at: 0, pointer: .zero)
+    private var boxTimer: Timer?
+    private var boxInput: Any?
+
+    /// Counts from now, as the popover and as the floating window.
+    private func closeBoxWhenUnused() {
+        boxIdle = CommandBox.Idle(at: ProcessInfo.processInfo.systemUptime, pointer: NSEvent.mouseLocation)
+        guard boxTimer == nil else { return }
+        boxInput = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .leftMouseDown, .rightMouseDown, .scrollWheel]) { [weak self] e in
+            self?.boxIdle.use(at: ProcessInfo.processInfo.systemUptime)
+            return e
+        }
+        // Not in the common modes: while a menu of the box is open the count stands still.
+        boxTimer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.lookAtBox() }
+        }
+    }
+
+    private func lookAtBox() {
+        if popover.isShown || commandPanel?.isVisible == true {
+            let window = popover.isShown ? popover.contentViewController?.view.window : commandPanel
+            guard boxIdle.isOver(at: ProcessInfo.processInfo.systemUptime, pointer: NSEvent.mouseLocation,
+                                 frame: window?.frame ?? .zero, busy: !state.draft.isEmpty || state.listening) else { return }
+        }
+        popover.performClose(nil)
+        commandPanel?.close()
+        boxTimer?.invalidate()
+        boxTimer = nil
+        boxInput.map(NSEvent.removeMonitor)
+        boxInput = nil
+    }
+
     /// The floating command box, on `screen` or else the screen the pointer
     /// is on, sized for it and placed inside its visible frame. Freefall is
     /// made the active app first, so typing and Esc go to the box even when
     /// it opens from a menu-bar click (or the popover fallback) while
     /// another app is in front.
     func showCommandPanel(on screen: NSScreen? = nil) {
+        closeBoxWhenUnused()
         NSApp.activate(ignoringOtherApps: true)
         popover.performClose(nil)
         if let p = commandPanel, p.isVisible, screen == nil || p.screen == screen {

@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import re
 
-from .. import clock_words, window_words
+from .. import app_words, clock_words, window_words
 
 MAX_WORDS = 30
 
@@ -78,7 +78,7 @@ def _command(sentence: str, following: bool) -> str | None:
         return s
     if _NOT.search(s):
         return None
-    if _STRONG.match(s):
+    if _STRONG.match(s) or app_words.match(s) or app_words.opens(s):
         return s
     thing = bool(_THING.search(s))
     if _WEAK.match(s):

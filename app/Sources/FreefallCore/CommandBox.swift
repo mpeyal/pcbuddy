@@ -9,6 +9,23 @@ import Foundation
 /// instead. It also opens from the global shortcut and when Freefall is
 /// opened again from the Dock, Finder or Spotlight.
 public enum CommandBox {
+    /// The box goes by itself when nobody has used it for a while. Typing, clicking and
+    /// moving the pointer over it are use; a pointer that only rests there is not.
+    public struct Idle {
+        public static let seconds = 10.0
+        private var last: Double
+        private var pointer: CGPoint
+
+        public init(at t: Double, pointer: CGPoint) { (last, self.pointer) = (t, pointer) }
+        public mutating func use(at t: Double) { last = t }
+        /// `busy`: words not sent yet are in the box, or it is listening.
+        public mutating func isOver(at t: Double, pointer p: CGPoint, frame: CGRect, busy: Bool) -> Bool {
+            if busy || (p != pointer && frame.contains(p)) { last = t }
+            pointer = p
+            return t - last >= Self.seconds
+        }
+    }
+
     public enum Presentation: Equatable, Sendable { case popover, floating }
 
     /// The popover only when the icon's button is drawn, visible, on its

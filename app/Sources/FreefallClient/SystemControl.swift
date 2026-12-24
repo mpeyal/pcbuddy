@@ -8,7 +8,7 @@ import FreefallCore
 /// down go through macOS's own box, which waits a minute and lets apps ask
 /// about unsaved work, after Freefall has asked too.
 enum SystemControl {
-    static func run(_ action: SystemAction, file: (String) -> String?) -> String? {
+    static func run(_ action: SystemAction, file: (String) -> String?, app path: (String) -> String?) -> String? {
         switch action {
         case .settings(let pane):
             guard let url = URL(string: "x-apple.systempreferences:" + pane) else { return "open_failed" }
@@ -24,7 +24,7 @@ enum SystemControl {
             return failed ? "open_failed" : nil
         case .quit(let name):
             // As "Quit" in the app's own menu: it may ask about unsaved work, and then it stays.
-            guard let app = WindowControl.app(name), app.bundleIdentifier != "com.apple.finder" else { return "not_running" }
+            guard let app = WindowControl.app(name) ?? WindowControl.menuBarApp(name), app.bundleIdentifier != "com.apple.finder" else { return "not_running" }
             guard app.terminate() else { return "still_open" }
             for _ in 0..<60 {  // 6 s
                 if app.isTerminated || kill(app.processIdentifier, 0) != 0 { return nil }
@@ -32,6 +32,21 @@ enum SystemControl {
             }
             app.activate()  // its question is in front
             return "still_open"
+        case .quitAll:
+            // Terminal stays: closing it would end what runs in it.
+            let stay = ["com.apple.finder", "com.apple.Terminal", "com.googlecode.iterm2"]
+            let apps = WindowControl.open.filter { !stay.contains($0.bundleIdentifier ?? "") }
+            for a in apps { a.terminate() }
+            for _ in 0..<80 where apps.contains(where: { !$0.isTerminated && kill($0.processIdentifier, 0) == 0 }) { Thread.sleep(forTimeInterval: 0.1) }
+            guard let left = apps.first(where: { !$0.isTerminated && kill($0.processIdentifier, 0) == 0 }) else { return nil }
+            left.activate()  // its question is in front
+            return "some_open"
+        case .install(let name): return AppInstaller().run(name)
+        case .dockAdd(let name):
+            let running = WindowControl.app(name)?.bundleURL?.path
+            guard let app = running ?? path(name) else { return "not_running" }  // no such app: see Executor.performSystem
+            return DockControl.add(app)
+        case .dockRemove(let name): return DockControl.remove(name)
         case .window(let what, let app): return WindowControl.run(what, app: app)
         case .dark(let on):
             // What System Settings itself calls; there is no public way without a permission box.

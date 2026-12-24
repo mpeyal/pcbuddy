@@ -605,6 +605,7 @@ SYSTEM_ASKS = {
     "system wifi off": "turns Wi-Fi off, and Claude needs it",
 }
 _QUIT_APP = re.compile(r"system quit (.+)")
+_INSTALL = re.compile(r"system install( .+)?")
 _CLOSE_WINDOW = re.compile(r"system window close(?:all)?( .+)?")
 _ALARM_DELETE = re.compile(r"system alarm (?:(\d\d?:\d\d)\?? )?delete")
 
@@ -614,8 +615,10 @@ def system_asks(name: object) -> str | None:
     text = " ".join(str(name).lower().split())
     if m := _ALARM_DELETE.fullmatch(text):
         return f"deletes the {m[1]} alarm" if m[1] else "deletes the alarm"
+    if m := _INSTALL.fullmatch(text):
+        return f"installs{m[1]} on this Mac" if m[1] else "installs the newest setup file"
     if m := _QUIT_APP.fullmatch(text):
-        return f"closes {m[1]}"
+        return "closes every app" if m[1] == "all" else f"closes {m[1]}"
     if m := _CLOSE_WINDOW.fullmatch(text):
         return f"closes a window of{m[1]}" if m[1] else "closes the window in front"
     return SYSTEM_ASKS.get(text)
@@ -624,11 +627,20 @@ def system_asks(name: object) -> str | None:
 def user_said_quit(name: object, task: str) -> bool:
     """Did the user's own request name this app and say to close it? Then
     `open "system quit <app>"` need not ask: the app itself still asks about
-    unsaved work."""
+    unsaved work. The same for installing it: only what Apple's check accepts is."""
     text = " ".join(str(name).lower().split())
     window = _CLOSE_WINDOW.fullmatch(text)
     m = window or _QUIT_APP.fullmatch(text)
     said = " ".join(re.findall(r"\w+", task.lower()))
+    if setup := _INSTALL.fullmatch(text):
+        words = re.findall(r"\w+", setup[1] or "")
+        return (
+            re.search(r"\b(?:install|set ?up)\b", said) is not None
+            and not re.search(r"\b(?:don t|do not|never|without|how)\b", said)
+            and all(w in said.replace(" ", "") for w in words)
+        )
+    if m and m[1] == "all":
+        return re.search(r"\b(?:close|quit|exit|shut|kill)\b.*\b(?:all|every\w*)\b", said) is not None and not re.search(r"\b(?:don t|do not|never|without|except|but|windows?|tabs?)\b", said)
     if not m or not re.search(r"\b(?:close|quit|exit|shut|kill)\b", said) or re.search(r"\b(?:don t|do not|never|without)\b", said):
         return False
     if window and not re.search(r"\bwindows?\b", said):
